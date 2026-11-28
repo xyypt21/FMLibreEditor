@@ -57,6 +57,9 @@ pub struct TeamPlayer {
     pub date_of_birth: Option<FmDate>,
     pub current_ability: u16,
     pub potential_ability: i16,
+    /// Whether his club has put him on the transfer list, and on the loan list.
+    pub transfer_listed: bool,
+    pub loan_listed: bool,
     /// The positions he can play (rated at least [`crate::PLAYABLE_RATING`]), best first, as [`crate::POSITIONS`] keys.
     pub positions: Vec<&'static str>,
     /// The team he plays for now, when its pointer is readable; used to tell a player on loan at another club.
@@ -313,6 +316,10 @@ impl Session {
         let employer_team = contract
             .and_then(|contract| process.read_u64(contract + self.layout.contract.team).ok())
             .filter(|&team| is_user_pointer(team));
+        let listing = contract
+            .and_then(|contract| process.read_bytes(contract + self.layout.contract.listing, 1).ok())
+            .and_then(|bytes| bytes.first().copied())
+            .unwrap_or(0);
         let full_name = read_fm_string(process, u64_at(p.full_name));
         let (common, first, last) = (
             read_name_entry(process, u64_at(p.common_name)),
@@ -325,6 +332,8 @@ impl Session {
             date_of_birth: FmDate::from_raw(u16_at(p.date_of_birth)?, u16_at(p.date_of_birth + 2)?),
             current_ability: u16_at(p.current_ability)?,
             potential_ability: u16_at(p.potential_ability)? as i16,
+            transfer_listed: listing & 1 != 0,
+            loan_listed: listing & 2 != 0,
             positions,
             team,
             employer_team,

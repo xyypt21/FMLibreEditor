@@ -25,6 +25,8 @@ pub struct Candidate {
     pub positions: Vec<String>,
     /// He plays for another club on loan, so he is not part of the squad here.
     pub loaned_out: bool,
+    /// His club has already put him on the transfer list, so the sell rules need not name him.
+    pub transfer_listed: bool,
 }
 
 /// A candidate with his ACA and APA worked out.
@@ -37,6 +39,7 @@ pub struct SquadEntry {
     pub pa: i16,
     pub positions: Vec<String>,
     pub loaned_out: bool,
+    pub transfer_listed: bool,
     pub aca: i32,
     pub apa: i32,
 }
@@ -306,6 +309,7 @@ pub fn prepare(candidates: &[Candidate], settings: &GrowthSettings) -> Vec<Squad
             pa: candidate.pa,
             positions: candidate.positions.iter().map(|position| position.to_uppercase()).collect(),
             loaned_out: candidate.loaned_out,
+            transfer_listed: candidate.transfer_listed,
             aca: predict_aca(candidate.ca, candidate.pa, candidate.age, settings),
             apa: predict_apa(candidate.ca, candidate.pa, candidate.age, settings),
         })
@@ -371,6 +375,7 @@ fn sell_candidates(unused: &[SquadEntry], floor: Option<i32>, settings: &GrowthS
     let cutoff = f32::from(settings.max_age) - settings.apa_shortfall_years;
     unused
         .iter()
+        .filter(|player| !player.transfer_listed)
         .filter_map(|player| {
             let age = player.age?;
             let reason = if age > f32::from(settings.max_age) {
@@ -412,6 +417,7 @@ mod tests {
             pa,
             positions: positions.iter().map(|position| (*position).to_owned()).collect(),
             loaned_out: false,
+            transfer_listed: false,
         }
     }
 
@@ -588,6 +594,24 @@ mod tests {
         assert!(
             report.sell[0].player.age.unwrap_or_default() >= report.sell.last().unwrap().player.age.unwrap_or_default()
         );
+    }
+
+    #[test]
+    fn a_transfer_listed_player_is_not_a_sell_candidate() {
+        let settings = settings();
+        let mut players = Vec::new();
+        // Fill the squad so everyone else is left over.
+        for (uid, position) in (1..=8).zip(["gk", "gk", "dc", "dc", "dc", "dc", "mc", "st"]) {
+            players.push(candidate(uid, "Squad", Some(20.0), 150, 200, &[position]));
+        }
+        let mut listed = candidate(20, "Listed", Some(24.0), 100, 150, &["sw"]);
+        listed.transfer_listed = true;
+        players.push(listed);
+        players.push(candidate(21, "Free", Some(24.0), 100, 150, &["sw"]));
+        let report = build_squad(&players, &settings).unwrap();
+        let names: Vec<_> = report.sell.iter().map(|sale| sale.player.name.as_str()).collect();
+        assert!(!names.contains(&"Listed"));
+        assert!(names.contains(&"Free"));
     }
 
     #[test]

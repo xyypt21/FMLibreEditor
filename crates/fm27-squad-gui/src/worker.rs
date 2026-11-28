@@ -252,6 +252,7 @@ trait PlayerFacts {
     fn current_ability(&self) -> u16;
     fn potential_ability(&self) -> i16;
     fn positions(&self) -> &[&'static str];
+    fn transfer_listed(&self) -> bool;
 }
 
 impl PlayerFacts for TeamPlayer {
@@ -277,6 +278,10 @@ impl PlayerFacts for TeamPlayer {
 
     fn positions(&self) -> &[&'static str] {
         &self.positions
+    }
+
+    fn transfer_listed(&self) -> bool {
+        self.transfer_listed
     }
 }
 
@@ -304,6 +309,10 @@ impl PlayerFacts for PlayerSummary {
     fn positions(&self) -> &[&'static str] {
         &self.positions
     }
+
+    fn transfer_listed(&self) -> bool {
+        self.transfer_listed
+    }
 }
 
 /// One player as the squad rules see him; `None` when the game's PA is a range or the other values make no sense.
@@ -328,6 +337,7 @@ fn candidate(player: &impl PlayerFacts, date: Option<FmDate>, loaned_out: bool) 
         pa: player.potential_ability(),
         positions: player.positions().iter().map(|position| (*position).to_owned()).collect(),
         loaned_out,
+        transfer_listed: player.transfer_listed(),
     })
 }
 
