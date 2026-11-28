@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use fm27_growth_model::{
     Candidate, FilledSquad, GrowthSettings, Ymd, age_tenths_on, build_squad, depth_quotas, parse_formation,
 };
-use fmlibre_core::{ArraySource, FmDate, PlayerSummary, Session, TeamPlayer, find_game};
+use fmlibre_core::{AgreedMove, ArraySource, FmDate, PlayerSummary, Session, TeamPlayer, find_game};
 use fmlibre_mem::Process;
 
 /// How often the squad is read.
@@ -201,20 +201,16 @@ fn read_squad(session: &Session) -> Result<Read, String> {
 
     // Every player of ours, each once. A move away is agreed for a player of ours when the team he joins is not ours:
     // an offer for a free move names no team that employs him, so the players tell which moves are away.
-    let mut seen = HashSet::new();
     let mut roster = Vec::new();
+    let mut roster_uids = HashSet::new();
     for team in teams {
         for player in session.team_players(team).unwrap_or_default() {
-            if seen.insert(player.uid) {
+            if roster_uids.insert(player.uid) {
                 roster.push(player);
             }
         }
     }
-    let leaving: HashSet<u32> = moves
-        .iter()
-        .filter(|moved| seen.contains(&moved.uid) && !own.contains(&moved.buyer_team))
-        .map(|moved| moved.uid)
-        .collect();
+    let (leaving, joining_uids) = classify_moves(&own, &roster_uids, &moves);
 
     let mut candidates = Vec::new();
     let mut left = 0;
@@ -232,16 +228,47 @@ fn read_squad(session: &Session) -> Result<Read, String> {
 
     // A player whose move to one of our teams is agreed plays here from the day the game makes it.
     let mut joining = 0;
-    for moved in &moves {
-        if !own.contains(&moved.buyer_team) || !seen.insert(moved.uid) {
-            continue;
-        }
+    for moved in moves.iter().filter(|moved| joining_uids.contains(&moved.uid)) {
         if let Some(candidate) = candidate(&moved.player, date, false) {
             candidates.push(candidate);
             joining += 1;
         }
     }
     Ok(Read { date, candidates, leaving: left, joining, transfer_error })
+}
+
+/// A move as far as the club is concerned: which player it moves and the team he joins.
+trait MoveFacts {
+    fn uid(&self) -> u32;
+    fn buyer(&self) -> u64;
+}
+
+impl MoveFacts for AgreedMove {
+    fn uid(&self) -> u32 {
+        self.uid
+    }
+
+    fn buyer(&self) -> u64 {
+        self.buyer_team
+    }
+}
+
+/// Splits the agreed moves into the players who leave the club and the ones who join it. A player in the roster whose
+/// buyer is not one of the club's teams leaves; a player whose buyer is one of them and who is not already counted joins.
+/// A player with both kinds of move is leaving. The depth table and the sell list share this result.
+fn classify_moves(own: &HashSet<u64>, roster: &HashSet<u32>, moves: &[impl MoveFacts]) -> (HashSet<u32>, HashSet<u32>) {
+    let leaving: HashSet<u32> = moves
+        .iter()
+        .filter(|moved| roster.contains(&moved.uid()) && !own.contains(&moved.buyer()))
+        .map(MoveFacts::uid)
+        .collect();
+    let mut counted = roster.clone();
+    let joining = moves
+        .iter()
+        .filter(|moved| own.contains(&moved.buyer()) && !leaving.contains(&moved.uid()) && counted.insert(moved.uid()))
+        .map(MoveFacts::uid)
+        .collect();
+    (leaving, joining)
 }
 
 /// The fields of a player the squad rules need, from the team lists and from a transfer offer alike.
@@ -369,4 +396,49 @@ fn report(read: &Read, settings: &GrowthSettings, events: &Sender<Event>) {
 
 fn date_text(date: FmDate) -> String {
     format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct StubMove {
+        uid: u32,
+        buyer: u64,
+    }
+
+    impl MoveFacts for StubMove {
+        fn uid(&self) -> u32 {
+            self.uid
+        }
+
+        fn buyer(&self) -> u64 {
+            self.buyer
+        }
+    }
+
+    #[test]
+    fn an_agreed_move_takes_a_player_out_and_brings_one_in() {
+        let own = HashSet::from([10, 11]);
+        let roster = HashSet::from([1, 2, 3]);
+        let moves = [
+            StubMove { uid: 1, buyer: 20 }, // another club: leaves
+            StubMove { uid: 2, buyer: 10 }, // one of ours: stays
+            StubMove { uid: 4, buyer: 11 }, // one of ours: joins
+            StubMove { uid: 5, buyer: 20 }, // another club, not ours: ignored
+        ];
+        let (leaving, joining) = classify_moves(&own, &roster, &moves);
+        assert_eq!(leaving, HashSet::from([1]));
+        assert_eq!(joining, HashSet::from([4]));
+    }
+
+    #[test]
+    fn a_player_with_moves_both_ways_is_leaving() {
+        let own = HashSet::from([10]);
+        let roster = HashSet::from([1]);
+        let moves = [StubMove { uid: 1, buyer: 20 }, StubMove { uid: 1, buyer: 10 }];
+        let (leaving, joining) = classify_moves(&own, &roster, &moves);
+        assert_eq!(leaving, HashSet::from([1]));
+        assert!(joining.is_empty());
+    }
 }
