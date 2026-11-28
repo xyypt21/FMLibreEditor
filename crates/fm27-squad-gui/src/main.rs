@@ -397,51 +397,80 @@ impl App {
         let settings = &self.settings;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(
-                "The window reads the human manager's clubs, their teams and B teams, and never writes to the game. \
-                 It refreshes every 30 seconds; Refresh reads at once.",
+                "The window reads the human manager's clubs, their teams and B teams, and never writes to the game; it \
+                 only writes formation.json. It reconnects every 3 seconds while the game is missing, reads the squad \
+                 every 30 seconds, and Refresh reads at once.",
             );
             ui.add_space(4.0);
             ui.strong("ACA and APA");
             ui.label(format!(
-                "CA after N years = round(CA + {} × 12 × N). An unknown age or an age at or above {} is just CA.",
-                settings.monthly_gain, settings.max_age
+                "CA after N years = round(CA + {} × 12 × N), so {} CA a year. An unknown age, or an age at or above {}, \
+                 is just CA.",
+                settings.monthly_gain,
+                settings.monthly_gain * 12,
+                settings.max_age
             ));
             ui.label(format!(
-                "APA = min(PA, CA after (max_age − age), CA after {} years).",
+                "APA = min(PA, CA after (max_age − age), CA after {} years): never above PA, never past {}, and at most \
+                 {} years ahead.",
+                number(settings.apa_shortfall_years),
+                settings.max_age,
                 number(settings.apa_shortfall_years)
             ));
             ui.label(format!(
-                "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is the same stepped one the growth window uses.",
-                number(settings.aca_growth_years)
+                "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is {} × PA at age {} or younger, \
+                 {} × PA above {} until {}, and PA itself from {} on.",
+                number(settings.aca_growth_years),
+                number(settings.cap.ratio1 as f32),
+                settings.cap.age1,
+                number(settings.cap.ratio2 as f32),
+                settings.cap.age1,
+                settings.cap.age2,
+                settings.cap.age2
             ));
             ui.add_space(4.0);
             ui.strong("Depth");
             ui.label(
-                "Edit the Starters column; the counts must add up to 11. Every position is shown, and a count of 0 leaves it unused. \
-                 The goalkeeper needs 2 players; every other used position gets 2 per starter plus 2. \
-                 Players are ranked by ACA, then APA; one player can fill every position he can play (rated 15 or more).",
+                "Edit the Starters column. The counts must add up to 11; otherwise the previous formation stays in use. \
+                 All 15 positions are shown, and a count of 0 leaves a position unused, needing nobody. The goalkeeper \
+                 needs 2 players; every other used position needs 2 per starter plus 2.",
             );
             ui.label(
-                "The floor is the highest of the lowest 20% of the selected players' APA. A selected player at or below it is weak. \
-                 A weak player is covered by a left-over player who can play the position with a higher APA.",
+                "Players are ranked by ACA, then APA. A player fills every position he can play (a rating of 15 or \
+                 more), so one player can hold several slots: Filled counts slots, while in squad counts distinct \
+                 players.",
+            );
+            ui.label(
+                "The floor is the highest APA in the lowest 20% of the filled slots, a player holding several positions \
+                 counting once per slot. A filled player at or below the floor is weak, and a weak player is covered by \
+                 a left-over player who can play the position with a higher APA, one cover per weak player.",
+            );
+            ui.label(
+                "High and Low are the highest and lowest APA in the position. Needs depth at the bottom of the window \
+                 adds up the weak players still without a cover.",
             );
             ui.add_space(4.0);
             ui.strong("Sell");
             ui.label(format!(
-                "A left-over player can be sold when he is older than {}, or older than {} with an APA at or below the floor.",
+                "Only a left-over player is listed: older than {}, or older than {} with an APA at or below the floor. An \
+                 unknown age is never listed, and the list is oldest first.",
                 settings.max_age,
                 number(f32::from(settings.max_age) - settings.apa_shortfall_years)
             ));
-            ui.label("Players on loan at another club are left out of the squad; players on loan here stay.");
             ui.label(
-                "A player with a transfer or loan away agreed is left out, and a player with a transfer or loan to the \
-                 club agreed is added, as the game will have the squad on the day of the move.",
+                "A player on the transfer list is left out, since his club is already selling him. A player on loan at \
+                 another club is out of the squad, and so out of Sell; a player on loan here stays.",
+            );
+            ui.label(
+                "A player with a transfer or loan away agreed is left out, and a player with one to the club agreed is \
+                 added, as the game will have the squad on the day of the move. Depth and Sell share this list.",
             );
             ui.add_space(4.0);
             ui.strong("Settings");
             ui.label(
-                "The formation is read from `%APPDATA%\\fm27-growth\\formation.json` at start and saved there when the \
-                 window closes. The growth settings are shared with the growth window and are edited there.",
+                "The formation is read from `%APPDATA%\\fm27-growth\\formation.json` at start and the last valid one is \
+                 saved there when the window closes. The growth settings are shared with the growth window and are \
+                 edited there.",
             );
         });
     }

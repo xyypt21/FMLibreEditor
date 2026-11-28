@@ -125,9 +125,9 @@ fm27-growth-model  ACA/APA、阵型、缺口与出售规则
 
 | 内容 | 说明 |
 | --- | --- |
-| `Command` | `Refresh`、`Pause`、`Settings` |
+| `Command` | `Refresh`、`Settings` |
 | `Event` | `Status`、`Connected`、`Report` |
-| `read_squad` | 读受控俱乐部、所属球队、关联 B 队，按 UID 去重；按 `TeamPlayer.team` 是否在本队集合判断租借在外；读 `Session::agreed_moves()`，本队球员的买方不是本队则排除，买方是本队且不在名单中则加入 |
+| `read_squad` | 读受控俱乐部、所属球队、关联 B 队，按 UID 去重；按 `TeamPlayer.team` 是否在本队集合判断租借在外；读 `Session::agreed_moves()`，`classify_moves` 把本队球员的转出排除、把转入加入，深度与出售共用这一份名单 |
 | 自动刷新 | 连接后立即读一次，之后每 30 秒一次 |
 | 编辑阵型 | `Command::Settings` 直接用上次读到的球员重新计算，不重新读内存 |
 | 只读 | 不调用任何写入接口，包括只读的转会提议 |
@@ -143,10 +143,10 @@ fm27-growth-model  ACA/APA、阵型、缺口与出售规则
 
 | 内容 | 说明 |
 | --- | --- |
-| 顶部 | `Pause` / `Resume`、`Refresh now`、`Squad rules`、状态行 |
-| Positions | 位置、`Starters` 可编辑、已填/配额、最高 APA、最低 APA、状态；缺口红色、覆盖绿色 |
+| 顶部 | `Refresh`、`Rules`、状态/更新时间/日期，下面是 players / in squad / floor / loaned out / leaving / joining 指标条 |
+| Positions | 位置、`Starters` 可编辑、Filled（已填/配额）、High（最高 APA）、Low（最低 APA）；底部汇总 `Needs depth` |
 | 阵型编辑 | `Starters` 合计为 11 时立即应用；不为 11 时显示错误，保留上一次有效阵型 |
-| Sell candidates | 右侧面板；姓名、年龄、CA、PA、ACA、APA、原因 |
+| Sell candidates | 右侧面板；姓名、年龄、CA、PA、ACA、APA；已挂牌球员不列出 |
 | 阵型文件 | 启动时读 `formation.json`，`on_exit` 只保存最后一次有效阵型 |
 
 ## `fmlibre-core` 的改动

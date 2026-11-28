@@ -96,7 +96,7 @@
 4. 在 Positions 表格的 `Starters` 列调整每个位置的首发人数，可设为 0，合计必须为 11；
 5. 合计不为 11 时会显示错误，不会应用；
 6. 阵型启动时从 `%APPDATA%\fm27-growth\formation.json` 读取，关闭窗口时自动保存；
-7. `Pause` 停止自动刷新，`Refresh now` 立即读取。
+7. `Refresh` 立即读取；自动读取固定每 30 秒一次，没有暂停。
 
 规则和表格含义见[阵容窗口](squad.md)。
 

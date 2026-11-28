@@ -25,7 +25,7 @@ ca_after_years(ca, years) = round(ca + monthly_gain × 12 × years)
 阵型不再单独输入，直接在 Positions 表格的 `Starters` 列修改每个位置的首发人数：
 
 - 每个位置一行，始终显示 FM 的 15 个位置：`GK SW DL DC DR DM ML MC MR AML AMC AMR ST WBL WBR`；
-- 数量可以为 0，例如 `AML 0`，表示该位置不使用，显示 `not used`，不计缺口；
+- 数量可以为 0，例如 `AML 0`，表示该位置不使用，配额为 0，不计缺口；
 - 所有位置的数量合计必须是 11；不满足时显示错误，不会应用，也不会保存无效阵型；
 - 守门员配额固定为 2；
 - 其他启用位置的配额 = 首发人数 × 2 + 2，所以 1 人需要 4 个，2 人需要 6 个，3 人需要 8 个；0 人则为 0；
@@ -56,18 +56,21 @@ ca_after_years(ca, years) = round(ca + monthly_gain × 12 × years)
 6. 从最好的球员开始，只要他能踢的位置还有空位就放进去；一个球员可以同时占多个位置；
 7. 没有填入任何位置的球员进入“落选”列表。
 
+已挂牌（transfer listed）的球员仍参与深度计算，只在出售列表中被排除。
+
 ## 地板、薄弱与覆盖
 
 ```text
-floor    = 入选球员 APA 从低到高排序后，第 ceil(20% × 人数) 个的值
-weak     = 入选且 APA <= floor 的球员
+floor    = 已填槽位 APA 从低到高排序后，第 ceil(20% × 槽位数) 个的值
+weak     = 某位置已选球员中 APA <= floor 的人数
 cover    = 落选、能踢该位置、APA > floor 的球员，按 APA 从高到低
 missing  = max(weak 数 - cover 数, 0)
 ```
 
+- `floor` 按“已填槽位”统计：一个球员占多个位置时会重复计入；
 - `floor` 相同值的球员都算薄弱；
-- 一个薄弱球员需要一个 cover，两个需要两个；
-- 没有 cover 时显示 `NEEDS DEPTH xN`，有 cover 时显示 `covered by 名字 (APA n)`。
+- 一个薄弱球员最多配一个 cover，两个最多配两个；
+- 表格只显示 `Filled`（已填/配额）、`High`（最高 APA）、`Low`（最低 APA）；底部 `Needs depth` 汇总各位置的 `missing`。
 
 ## 出售
 
@@ -81,20 +84,25 @@ age > max_age - apa_shortfall_years 且 APA <= floor
 
 年龄未知的球员不列出。窗口按年龄从大到小排列。
 
+已挂牌（transfer listed）的球员不列出，因为俱乐部已经在卖他。租借挂牌（loan listed）目前不影响出售列表。
+
+深度和出售使用同一份过滤后的名单（见“选人”），所以已同意转出/转入的球员在两边表现一致。
+
 ## 窗口与刷新
 
 ```text
-顶部     Pause / Resume | Refresh now | Squad rules | 状态
-中间     Starters 编辑列（按门将/后卫/中场/前场分组）、Depth 配额、Positions 表格、Needs depth 汇总
-右侧     Sell candidates 表格（占一半宽度）
+顶部     Refresh | Rules | 状态 / 更新时间 / 日期
+指标条   players / in squad / floor / loaned out / leaving / joining
+左侧     Positions：Starters 编辑列（按门将/后卫/中场/前场分组）、Filled、High、Low、Needs depth 汇总
+右侧     Sell candidates 表格（占一半宽度，按年龄从大到小）
 ```
 
-- 自动连接，每 3 秒重试；
-- 每 30 秒读取一次；
-- `Pause` 停止自动读取，`Refresh now` 立即读取；
-- 读取失败时状态栏显示错误，保留上一次结果；
+- 自动连接，找不到游戏时每 3 秒重试；
+- 每 30 秒读取一次，`Refresh` 立即读取；
+- 读取失败时顶部显示错误，保留上一次结果；
+- 转会读取失败时显示 `transfers not read: ...`，深度与出售按未过滤的名单计算；
 - 修改 `Starters` 且合计为 11 时立即应用；
-- 启动时读取 `formation.json`，关闭窗口时自动保存；未达到 11 的编辑不会保存。
+- 启动时读取 `formation.json`，关闭窗口时保存最后一个有效阵型；未达到 11 的编辑不会保存。
 
 ## 设置
 
