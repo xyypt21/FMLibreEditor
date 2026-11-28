@@ -15,6 +15,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use eframe::egui;
+use egui::{Align, Color32, RichText};
 use fm27_growth_model::{
     DEFAULT_FORMATION, GrowthSettings, formation_text, load_formation, load_settings, parse_formation, position_counts,
     save_formation,
@@ -22,21 +23,28 @@ use fm27_growth_model::{
 
 use worker::{Command, Event, SquadView};
 
-const GAP_COLOR: egui::Color32 = egui::Color32::from_rgb(0xb0, 0x00, 0x20);
-const COVERED_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1a, 0x7f, 0x37);
-const MUTED_COLOR: egui::Color32 = egui::Color32::from_rgb(0x5f, 0x63, 0x68);
+const GAP_COLOR: Color32 = Color32::from_rgb(0xb0, 0x00, 0x20);
+const GAP_COLOR_DARK: Color32 = Color32::from_rgb(0xff, 0x7b, 0x72);
+const GOOD_COLOR: Color32 = Color32::from_rgb(0x1a, 0x7f, 0x37);
+const GOOD_COLOR_DARK: Color32 = Color32::from_rgb(0x5c, 0xc9, 0x8a);
+const MUTED_COLOR: Color32 = Color32::from_rgb(0x5f, 0x63, 0x68);
+const MUTED_COLOR_DARK: Color32 = Color32::from_rgb(0x9a, 0x9f, 0xa5);
+
+/// The height of one table row, and the gap between rows.
+const ROW_HEIGHT: f32 = 16.0;
+const ROW_SPACING: f32 = 2.0;
 
 /// The positions table, grouped: keepers, defenders, midfield, attack. Every one of the 15 positions appears once.
 const POSITION_GROUPS: [(&str, &[&str]); 4] = [
-    ("Goalkeepers", &["GK", "SW"]),
-    ("Defenders", &["DL", "DC", "DR", "WBL", "WBR"]),
+    ("Keeper", &["GK", "SW"]),
+    ("Defence", &["DL", "DC", "DR", "WBL", "WBR"]),
     ("Midfield", &["DM", "MC"]),
     ("Attack", &["ML", "MR", "AML", "AMC", "AMR", "ST"]),
 ];
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1120.0, 820.0]).with_min_inner_size([900.0, 620.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1120.0, 780.0]).with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -44,6 +52,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             install_fonts(&cc.egui_ctx);
+            install_style(&cc.egui_ctx);
             Ok(Box::new(App::new()))
         }),
     )
@@ -63,6 +72,27 @@ fn install_fonts(ctx: &egui::Context) {
         break;
     }
     ctx.set_fonts(fonts);
+}
+
+/// Tightens the default spacing so two tables fit without scrolling the window itself.
+fn install_style(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+        style.spacing.item_spacing = egui::vec2(8.0, ROW_SPACING + 2.0);
+        style.spacing.button_padding = egui::vec2(8.0, 3.0);
+        style.spacing.interact_size.y = 18.0;
+    });
+}
+
+fn muted(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { MUTED_COLOR_DARK } else { MUTED_COLOR }
+}
+
+fn gap(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { GAP_COLOR_DARK } else { GAP_COLOR }
+}
+
+fn good(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode { GOOD_COLOR_DARK } else { GOOD_COLOR }
 }
 
 struct App {
@@ -135,65 +165,75 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(3.0);
         ui.horizontal(|ui| {
             let pause = if self.paused { "Resume" } else { "Pause" };
-            if ui.button(pause).clicked() {
+            if ui.add(egui::Button::new(pause).min_size(egui::vec2(64.0, 22.0))).clicked() {
                 self.paused = !self.paused;
                 self.send(Command::Pause(self.paused));
             }
-            if ui.add_enabled(!self.paused, egui::Button::new("Refresh now")).clicked() {
+            if ui.add_enabled(!self.paused, egui::Button::new("Refresh")).clicked() {
                 self.send(Command::Refresh);
             }
-            if ui.button("Squad rules").clicked() {
+            if ui.button("Rules").clicked() {
                 self.show_rules = true;
             }
             ui.separator();
             if let Some(error) = &self.error {
-                ui.colored_label(GAP_COLOR, error);
+                ui.add(egui::Label::new(RichText::new(error).color(gap(ui))).truncate());
             } else if let Some(view) = &self.view {
-                let floor = view.squad.floor.map_or_else(|| "-".to_owned(), |floor| floor.to_string());
-                let date = view.date.clone().unwrap_or_else(|| "-".to_owned());
-                let text = format!(
-                    "Updated {} | {} players | {} in squad | floor {floor} | {} loaned out | {} leaving, {} joining | date {date}",
-                    view.updated,
-                    view.players,
-                    view.squad.unique,
-                    view.squad.loaned_out.len(),
-                    view.leaving,
-                    view.joining
-                );
-                ui.label(egui::RichText::new(text).color(MUTED_COLOR));
-                if let Some(error) = &view.transfer_error {
-                    ui.colored_label(GAP_COLOR, format!("Agreed transfers not read: {error}"));
-                }
+                let state = if self.paused { "paused" } else { "live" };
+                ui.label(RichText::new(state).color(muted(ui)));
+                ui.label(RichText::new("·").color(muted(ui)));
+                ui.label(RichText::new(format!("updated {}", view.updated)).color(muted(ui)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(date) = &view.date {
+                        ui.label(RichText::new(format!("date {date}")).monospace().color(muted(ui)));
+                    }
+                });
             } else {
                 ui.spinner();
-                ui.label(&self.status);
+                ui.label(RichText::new(&self.status).color(muted(ui)));
             }
         });
+
+        if let Some(view) = &self.view {
+            ui.horizontal_wrapped(|ui| {
+                let floor = view.squad.floor.map_or_else(|| "-".to_owned(), |floor| floor.to_string());
+                metric_strip(
+                    ui,
+                    &[
+                        ("players", view.players.to_string()),
+                        ("in squad", view.squad.unique.to_string()),
+                        ("floor", floor),
+                        ("loaned out", view.squad.loaned_out.len().to_string()),
+                        ("leaving", view.leaving.to_string()),
+                        ("joining", view.joining.to_string()),
+                    ],
+                );
+                if let Some(error) = &view.transfer_error {
+                    ui.colored_label(gap(ui), format!("transfers not read: {error}"));
+                }
+            });
+        }
+        ui.add_space(2.0);
     }
 
     fn positions_panel(&mut self, ui: &mut egui::Ui) {
         let starters: u32 = self.counts.iter().map(|(_, count)| u32::from(*count)).sum();
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(
-                    "Edit Starters in place; the counts must add up to 11. A count of 0 leaves the position unused.",
-                )
-                .color(MUTED_COLOR),
-            );
-            let color = if starters == 11 { COVERED_COLOR } else { GAP_COLOR };
-            ui.colored_label(color, format!("{starters}/11 starters"));
+            ui.label(RichText::new("Formation").strong());
+            ui.label(RichText::new(format!("{starters}/11")).strong().color(if starters == 11 {
+                good(ui)
+            } else {
+                gap(ui)
+            }));
+            ui.label(RichText::new("Starters editable · 0 = unused").small().color(muted(ui)));
         });
         if let Some(error) = &self.formation_error {
-            ui.colored_label(GAP_COLOR, format!("Formation: {error}"));
+            ui.label(RichText::new(format!("Formation: {error}")).small().color(gap(ui)));
         }
-        if let Some(view) = &self.view {
-            let depth: Vec<String> =
-                view.squad.depth.iter().map(|(position, quota)| format!("{position} {quota}")).collect();
-            ui.label(egui::RichText::new(format!("Depth: {}", depth.join(", "))).color(MUTED_COLOR));
-        }
-        ui.add_space(4.0);
+        ui.add_space(3.0);
 
         struct Row {
             filled: usize,
@@ -237,103 +277,170 @@ impl App {
                 (row.missing > 0).then(|| format!("{position} x{}", row.missing))
             })
             .collect();
-        let footer = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+        let footer = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+
+        let spacing = 10.0;
+        let position_width = 58.0;
+        let starters_width = 52.0;
+        let filled_width = 56.0;
+        let level_width = 42.0;
+        let status_width = (ui.available_width()
+            - position_width
+            - starters_width
+            - filled_width
+            - level_width * 2.0
+            - spacing * 5.0
+            - 14.0)
+            .max(110.0);
+
         let mut changed = false;
         egui::ScrollArea::both()
             .id_salt("positions")
             .auto_shrink([false, true])
             .max_height((ui.available_height() - footer).max(80.0))
             .show(ui, |ui| {
-                egui::Grid::new("positions").num_columns(6).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
-                    for heading in ["Position", "Starters", "Filled", "Highest APA", "Weakest APA", "Status"] {
-                        ui.strong(heading);
-                    }
-                    ui.end_row();
-                    for (group, positions) in POSITION_GROUPS {
-                        ui.label(egui::RichText::new(group).strong().color(MUTED_COLOR));
+                egui::Grid::new("positions").num_columns(6).striped(true).spacing([spacing, ROW_SPACING]).show(
+                    ui,
+                    |ui| {
+                        heading(ui, position_width, "Pos", Align::LEFT);
+                        heading(ui, starters_width, "Starters", Align::RIGHT);
+                        heading(ui, filled_width, "Filled", Align::RIGHT);
+                        heading(ui, level_width, "High", Align::RIGHT);
+                        heading(ui, level_width, "Low", Align::RIGHT);
+                        heading(ui, status_width, "Status", Align::LEFT);
                         ui.end_row();
-                        for position in positions {
-                            let Some(index) = self.counts.iter().position(|(key, _)| key == position) else {
-                                continue;
-                            };
-                            ui.label(*position);
-                            changed |= ui.add(egui::DragValue::new(&mut self.counts[index].1).range(0..=11)).changed();
-                            match &rows[index] {
-                                Some(row) => {
-                                    ui.label(format!("{}/{}", row.filled, row.quota));
-                                    ui.label(row.highest.map_or_else(|| "-".to_owned(), |apa| apa.to_string()));
-                                    ui.label(row.weakest.map_or_else(|| "-".to_owned(), |apa| apa.to_string()));
-                                    let color = if row.quota == 0 {
-                                        MUTED_COLOR
-                                    } else if row.missing > 0 || row.filled == 0 || row.filled < row.quota {
-                                        GAP_COLOR
-                                    } else if row.weak > 0 && row.covered {
-                                        COVERED_COLOR
-                                    } else {
-                                        egui::Color32::PLACEHOLDER
-                                    };
-                                    if color == egui::Color32::PLACEHOLDER {
-                                        ui.label(row.status.as_str());
-                                    } else {
-                                        ui.colored_label(color, row.status.as_str());
+
+                        for (group, positions) in POSITION_GROUPS {
+                            group_row(
+                                ui,
+                                group,
+                                [position_width, starters_width, filled_width, level_width * 2.0, status_width],
+                            );
+                            for position in positions {
+                                let Some(index) = self.counts.iter().position(|(key, _)| key == position) else {
+                                    continue;
+                                };
+                                ui.add_sized(
+                                    [position_width, ROW_HEIGHT],
+                                    egui::Label::new(RichText::new(*position).strong()),
+                                );
+                                changed |= ui
+                                    .add_sized(
+                                        [starters_width, 18.0],
+                                        egui::DragValue::new(&mut self.counts[index].1).range(0..=11),
+                                    )
+                                    .changed();
+                                match &rows[index] {
+                                    Some(row) => {
+                                        number_cell(ui, filled_width, format!("{}/{}", row.filled, row.quota));
+                                        number_cell(
+                                            ui,
+                                            level_width,
+                                            row.highest.map_or_else(|| "-".to_owned(), |apa| apa.to_string()),
+                                        );
+                                        number_cell(
+                                            ui,
+                                            level_width,
+                                            row.weakest.map_or_else(|| "-".to_owned(), |apa| apa.to_string()),
+                                        );
+                                        let color = if row.quota == 0 {
+                                            Some(muted(ui))
+                                        } else if row.missing > 0 || row.filled == 0 || row.filled < row.quota {
+                                            Some(gap(ui))
+                                        } else if row.weak > 0 && row.covered {
+                                            Some(good(ui))
+                                        } else {
+                                            None
+                                        };
+                                        let text = match color {
+                                            Some(color) => RichText::new(&row.status).color(color),
+                                            None => RichText::new(&row.status),
+                                        };
+                                        ui.add_sized([status_width, ROW_HEIGHT], egui::Label::new(text).truncate());
+                                    }
+                                    None => {
+                                        number_cell(ui, filled_width, "-");
+                                        number_cell(ui, level_width, "-");
+                                        number_cell(ui, level_width, "-");
+                                        ui.add_sized(
+                                            [status_width, ROW_HEIGHT],
+                                            egui::Label::new(RichText::new("waiting").color(muted(ui))),
+                                        );
                                     }
                                 }
-                                None => {
-                                    ui.label("-");
-                                    ui.label("-");
-                                    ui.label("-");
-                                    ui.colored_label(MUTED_COLOR, "waiting");
-                                }
+                                ui.end_row();
                             }
-                            ui.end_row();
                         }
-                    }
-                });
+                    },
+                );
             });
         if changed {
             self.apply_counts();
         }
 
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         if self.view.is_none() {
-            ui.colored_label(MUTED_COLOR, "Needs depth: waiting for a game read.");
-            return;
-        }
-        if gaps.is_empty() {
-            ui.colored_label(COVERED_COLOR, "Needs depth: none");
+            ui.label(RichText::new("Needs depth: waiting for a game read").color(muted(ui)));
+        } else if gaps.is_empty() {
+            ui.label(RichText::new("Needs depth: none").color(good(ui)));
         } else {
-            ui.colored_label(GAP_COLOR, format!("Needs depth: {}", gaps.join(", ")));
+            ui.label(RichText::new(format!("Needs depth: {}", gaps.join(", "))).color(gap(ui)));
         }
     }
 
     fn sell_panel(&mut self, ui: &mut egui::Ui) {
         let Some(view) = &self.view else {
+            ui.label(RichText::new("Sell candidates").strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("Waiting for a game read").small().color(muted(ui)));
             return;
         };
         let squad = &view.squad;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Sell candidates ({})", squad.sell.len()));
-            ui.label(egui::RichText::new("Players outside the squad whom the sell rules allow").color(MUTED_COLOR));
+
+        let spacing = 8.0;
+        let name_width = 148.0;
+        let age_width = 40.0;
+        let number_width = 36.0;
+        let reason_width =
+            (ui.available_width() - name_width - age_width - number_width * 4.0 - spacing * 6.0 - 16.0).max(110.0);
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sell candidates").strong());
+            ui.label(RichText::new(squad.sell.len().to_string()).strong().color(muted(ui)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new("oldest first").small().color(muted(ui)));
+            });
         });
+        ui.add_space(3.0);
         egui::ScrollArea::both().id_salt("sell").auto_shrink([false, false]).show(ui, |ui| {
-            egui::Grid::new("sell").num_columns(7).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
-                for heading in ["Name", "Age", "CA", "PA", "ACA", "APA", "Reason"] {
-                    ui.strong(heading);
-                }
+            egui::Grid::new("sell").num_columns(7).striped(true).spacing([spacing, ROW_SPACING]).show(ui, |ui| {
+                heading(ui, name_width, "Name", Align::LEFT);
+                heading(ui, age_width, "Age", Align::RIGHT);
+                heading(ui, number_width, "CA", Align::RIGHT);
+                heading(ui, number_width, "PA", Align::RIGHT);
+                heading(ui, number_width, "ACA", Align::RIGHT);
+                heading(ui, number_width, "APA", Align::RIGHT);
+                heading(ui, reason_width, "Reason", Align::LEFT);
                 ui.end_row();
                 if squad.sell.is_empty() {
-                    ui.label("nobody");
+                    ui.add_sized([name_width, ROW_HEIGHT], egui::Label::new(RichText::new("nobody").color(muted(ui))));
+                    for width in [age_width, number_width, number_width, number_width, number_width, reason_width] {
+                        ui.add_sized([width, ROW_HEIGHT], egui::Label::new(""));
+                    }
                     ui.end_row();
                 }
                 for sale in &squad.sell {
                     let player = &sale.player;
-                    ui.label(&player.name);
-                    ui.label(player.age.map_or_else(|| "-".to_owned(), |age| format!("{age:.1}")));
-                    ui.label(player.ca.to_string());
-                    ui.label(player.pa.to_string());
-                    ui.label(player.aca.to_string());
-                    ui.label(player.apa.to_string());
-                    ui.label(&sale.reason);
+                    ui.add_sized([name_width, ROW_HEIGHT], egui::Label::new(RichText::new(&player.name)).truncate());
+                    number_cell(ui, age_width, player.age.map_or_else(|| "-".to_owned(), |age| format!("{age:.1}")));
+                    number_cell(ui, number_width, player.ca.to_string());
+                    number_cell(ui, number_width, player.pa.to_string());
+                    number_cell(ui, number_width, player.aca.to_string());
+                    number_cell(ui, number_width, player.apa.to_string());
+                    ui.add_sized(
+                        [reason_width, ROW_HEIGHT],
+                        egui::Label::new(RichText::new(&sale.reason).color(muted(ui))).truncate(),
+                    );
                     ui.end_row();
                 }
             });
@@ -342,54 +449,87 @@ impl App {
 
     fn rules_body(&self, ui: &mut egui::Ui) {
         let settings = &self.settings;
-        ui.label(
-            "The window reads the human manager's clubs, their teams and B teams, and never writes to the game. \
-             It refreshes every 30 seconds; Pause stops the reads, Refresh now reads at once.",
-        );
-        ui.add_space(6.0);
-        ui.strong("ACA and APA");
-        ui.label(format!(
-            "CA after N years = round(CA + {} × 12 × N). An unknown age or an age at or above {} is just CA.",
-            settings.monthly_gain, settings.max_age
-        ));
-        ui.label(format!(
-            "APA = min(PA, CA after (max_age − age), CA after {} years).",
-            number(settings.apa_shortfall_years)
-        ));
-        ui.label(format!(
-            "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is the same stepped one the growth window uses.",
-            number(settings.aca_growth_years)
-        ));
-        ui.add_space(6.0);
-        ui.strong("Depth");
-        ui.label(
-            "Edit the Starters column; the counts must add up to 11. Every position is shown, and a count of 0 leaves it unused. \
-             The goalkeeper needs 2 players; every other used position gets 2 per starter plus 2. \
-             Players are ranked by ACA, then APA; one player can fill every position he can play (rated 15 or more).",
-        );
-        ui.label(
-            "The floor is the highest of the lowest 20% of the selected players' APA. A selected player at or below it is weak. \
-             A weak player is covered by a left-over player who can play the position with a higher APA.",
-        );
-        ui.add_space(6.0);
-        ui.strong("Sell");
-        ui.label(format!(
-            "A left-over player can be sold when he is older than {}, or older than {} with an APA at or below the floor.",
-            settings.max_age,
-            number(f32::from(settings.max_age) - settings.apa_shortfall_years)
-        ));
-        ui.label("Players on loan at another club are left out of the squad; players on loan here stay.");
-        ui.label(
-            "A player with a transfer or loan away agreed is left out, and a player with a transfer or loan to the \
-             club agreed is added, as the game will have the squad on the day of the move.",
-        );
-        ui.add_space(6.0);
-        ui.strong("Settings");
-        ui.label(
-            "The formation is read from `%APPDATA%\\fm27-growth\\formation.json` at start and saved there when the \
-             window closes. The growth settings are shared with the growth window and are edited there.",
-        );
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.label(
+                "The window reads the human manager's clubs, their teams and B teams, and never writes to the game. \
+                 It refreshes every 30 seconds; Pause stops the reads, Refresh reads at once.",
+            );
+            ui.add_space(4.0);
+            ui.strong("ACA and APA");
+            ui.label(format!(
+                "CA after N years = round(CA + {} × 12 × N). An unknown age or an age at or above {} is just CA.",
+                settings.monthly_gain, settings.max_age
+            ));
+            ui.label(format!(
+                "APA = min(PA, CA after (max_age − age), CA after {} years).",
+                number(settings.apa_shortfall_years)
+            ));
+            ui.label(format!(
+                "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is the same stepped one the growth window uses.",
+                number(settings.aca_growth_years)
+            ));
+            ui.add_space(4.0);
+            ui.strong("Depth");
+            ui.label(
+                "Edit the Starters column; the counts must add up to 11. Every position is shown, and a count of 0 leaves it unused. \
+                 The goalkeeper needs 2 players; every other used position gets 2 per starter plus 2. \
+                 Players are ranked by ACA, then APA; one player can fill every position he can play (rated 15 or more).",
+            );
+            ui.label(
+                "The floor is the highest of the lowest 20% of the selected players' APA. A selected player at or below it is weak. \
+                 A weak player is covered by a left-over player who can play the position with a higher APA.",
+            );
+            ui.add_space(4.0);
+            ui.strong("Sell");
+            ui.label(format!(
+                "A left-over player can be sold when he is older than {}, or older than {} with an APA at or below the floor.",
+                settings.max_age,
+                number(f32::from(settings.max_age) - settings.apa_shortfall_years)
+            ));
+            ui.label("Players on loan at another club are left out of the squad; players on loan here stay.");
+            ui.label(
+                "A player with a transfer or loan away agreed is left out, and a player with a transfer or loan to the \
+                 club agreed is added, as the game will have the squad on the day of the move.",
+            );
+            ui.add_space(4.0);
+            ui.strong("Settings");
+            ui.label(
+                "The formation is read from `%APPDATA%\\fm27-growth\\formation.json` at start and saved there when the \
+                 window closes. The growth settings are shared with the growth window and are edited there.",
+            );
+        });
     }
+}
+
+/// A compact `name value` pair for the summary strip.
+fn metric_strip(ui: &mut egui::Ui, metrics: &[(&str, String)]) {
+    for (index, (name, value)) in metrics.iter().enumerate() {
+        if index > 0 {
+            ui.label(RichText::new("·").color(muted(ui)));
+        }
+        ui.label(RichText::new(*name).small().color(muted(ui)));
+        ui.label(RichText::new(value).strong());
+    }
+}
+
+fn heading(ui: &mut egui::Ui, width: f32, text: &str, align: Align) {
+    let text = RichText::new(text).small().strong().color(muted(ui));
+    ui.add_sized([width, ROW_HEIGHT], egui::Label::new(text).halign(align));
+}
+
+fn number_cell(ui: &mut egui::Ui, width: f32, text: impl Into<String>) {
+    let text = RichText::new(text.into()).monospace();
+    ui.add_sized([width, ROW_HEIGHT], egui::Label::new(text).halign(Align::RIGHT));
+}
+
+/// A full-width group label, with the other columns left empty so the grid keeps its alignment.
+fn group_row(ui: &mut egui::Ui, name: &str, widths: [f32; 5]) {
+    let text = RichText::new(name).small().strong().color(muted(ui));
+    ui.add_sized([widths[0], ROW_HEIGHT], egui::Label::new(text));
+    for width in widths.iter().skip(1) {
+        ui.add_sized([*width, ROW_HEIGHT], egui::Label::new(""));
+    }
+    ui.end_row();
 }
 
 fn number(value: f32) -> String {
@@ -409,8 +549,9 @@ impl eframe::App for App {
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         // Half the width for the sell candidates on the right, the other half for the positions.
-        let half = (ui.available_width() / 2.0).max(260.0);
+        let half = (ui.available_width() * 0.5).max(300.0);
         egui::Panel::right("sell_half").exact_size(half).show(ui, |ui| {
+            ui.add_space(2.0);
             self.sell_panel(ui);
         });
         egui::CentralPanel::default_margins().show(ui, |ui| self.positions_panel(ui));
@@ -422,6 +563,7 @@ impl eframe::App for App {
                 .collapsible(false)
                 .resizable(true)
                 .default_width(560.0)
+                .default_height(500.0)
                 .show(ui.ctx(), |ui| self.rules_body(ui));
             self.show_rules = open;
         }
