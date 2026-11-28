@@ -11,7 +11,7 @@ use fm27_growth_model::{
 use fmlibre_core::{ArraySource, FmDate, PlayerSummary, Session, TeamPlayer, find_game};
 use fmlibre_mem::Process;
 
-/// How often the squad is read while the window is not paused.
+/// How often the squad is read.
 pub const REFRESH: Duration = Duration::from_secs(30);
 
 /// How long to wait before looking for the game again.
@@ -22,7 +22,6 @@ const TICK: Duration = Duration::from_millis(500);
 
 pub enum Command {
     Refresh,
-    Pause(bool),
     Settings(GrowthSettings),
 }
 
@@ -69,7 +68,6 @@ pub fn spawn(settings: GrowthSettings) -> (Sender<Command>, Receiver<Event>) {
 fn run(commands: Receiver<Command>, events: Sender<Event>, mut settings: GrowthSettings) {
     let mut session: Option<Session> = None;
     let mut read: Option<Read> = None;
-    let mut paused = false;
     let mut next_connect = Instant::now();
     let mut next_refresh = Instant::now();
     let mut last_connect_error: Option<String> = None;
@@ -84,7 +82,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, mut settings: GrowthS
             }
         }
 
-        if session.is_some() && !paused && Instant::now() >= next_refresh {
+        if session.is_some() && Instant::now() >= next_refresh {
             read_now(session.as_ref(), &settings, &events, &mut read);
             next_refresh = Instant::now() + REFRESH;
         }
@@ -103,12 +101,6 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, mut settings: GrowthS
                         next_refresh = Instant::now() + REFRESH;
                     }
                 }
-                Command::Pause(value) => {
-                    paused = value;
-                    if !paused {
-                        next_refresh = Instant::now();
-                    }
-                }
                 Command::Settings(new) => {
                     settings = new;
                     // A formation change does not need a new memory read: the players are the same.
@@ -120,7 +112,7 @@ fn run(commands: Receiver<Command>, events: Sender<Event>, mut settings: GrowthS
         }
 
         // Keep the wait between reads short so the window's own commands are taken promptly.
-        if !paused && session.is_some() && Instant::now() >= next_refresh {
+        if session.is_some() && Instant::now() >= next_refresh {
             read_now(session.as_ref(), &settings, &events, &mut read);
             next_refresh = Instant::now() + REFRESH;
         }

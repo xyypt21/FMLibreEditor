@@ -105,7 +105,6 @@ struct App {
     view: Option<SquadView>,
     status: String,
     error: Option<String>,
-    paused: bool,
     show_rules: bool,
 }
 
@@ -128,7 +127,6 @@ impl App {
             view: None,
             status: "Looking for the game…".to_owned(),
             error: None,
-            paused: false,
             show_rules: false,
         }
     }
@@ -167,12 +165,7 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            let pause = if self.paused { "Resume" } else { "Pause" };
-            if ui.add(egui::Button::new(pause).min_size(egui::vec2(64.0, 22.0))).clicked() {
-                self.paused = !self.paused;
-                self.send(Command::Pause(self.paused));
-            }
-            if ui.add_enabled(!self.paused, egui::Button::new("Refresh")).clicked() {
+            if ui.add(egui::Button::new("Refresh").min_size(egui::vec2(64.0, 22.0))).clicked() {
                 self.send(Command::Refresh);
             }
             if ui.button("Rules").clicked() {
@@ -182,9 +175,6 @@ impl App {
             if let Some(error) = &self.error {
                 ui.add(egui::Label::new(RichText::new(error).color(gap(ui))).truncate());
             } else if let Some(view) = &self.view {
-                let state = if self.paused { "paused" } else { "live" };
-                ui.label(RichText::new(state).color(muted(ui)));
-                ui.label(RichText::new("·").color(muted(ui)));
                 ui.label(RichText::new(format!("updated {}", view.updated)).color(muted(ui)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(date) = &view.date {
@@ -240,10 +230,7 @@ impl App {
             quota: usize,
             highest: Option<i32>,
             weakest: Option<i32>,
-            weak: usize,
             missing: usize,
-            covered: bool,
-            status: String,
         }
         // The last report, matched to the positions in editing order, so the counts can change without borrowing the
         // view while the table is edited.
@@ -259,10 +246,7 @@ impl App {
                         quota: line.quota,
                         highest: line.highest_apa(),
                         weakest: line.weakest_apa(),
-                        weak: line.weak,
                         missing: line.missing,
-                        covered: !line.covers.is_empty(),
-                        status: line.status(),
                     })
             })
             .collect();
@@ -284,14 +268,6 @@ impl App {
         let starters_width = 52.0;
         let filled_width = 56.0;
         let level_width = 42.0;
-        let status_width = (ui.available_width()
-            - position_width
-            - starters_width
-            - filled_width
-            - level_width * 2.0
-            - spacing * 5.0
-            - 14.0)
-            .max(110.0);
 
         let mut changed = false;
         egui::ScrollArea::both()
@@ -299,7 +275,7 @@ impl App {
             .auto_shrink([false, true])
             .max_height((ui.available_height() - footer).max(80.0))
             .show(ui, |ui| {
-                egui::Grid::new("positions").num_columns(6).striped(true).spacing([spacing, ROW_SPACING]).show(
+                egui::Grid::new("positions").num_columns(5).striped(true).spacing([spacing, ROW_SPACING]).show(
                     ui,
                     |ui| {
                         heading(ui, position_width, "Pos", Align::LEFT);
@@ -307,15 +283,10 @@ impl App {
                         heading(ui, filled_width, "Filled", Align::RIGHT);
                         heading(ui, level_width, "High", Align::RIGHT);
                         heading(ui, level_width, "Low", Align::RIGHT);
-                        heading(ui, status_width, "Status", Align::LEFT);
                         ui.end_row();
 
                         for (group, positions) in POSITION_GROUPS {
-                            group_row(
-                                ui,
-                                group,
-                                [position_width, starters_width, filled_width, level_width * 2.0, status_width],
-                            );
+                            group_row(ui, group, &[position_width, starters_width, filled_width, level_width * 2.0]);
                             for position in positions {
                                 let Some(index) = self.counts.iter().position(|(key, _)| key == position) else {
                                     continue;
@@ -343,29 +314,11 @@ impl App {
                                             level_width,
                                             row.weakest.map_or_else(|| "-".to_owned(), |apa| apa.to_string()),
                                         );
-                                        let color = if row.quota == 0 {
-                                            Some(muted(ui))
-                                        } else if row.missing > 0 || row.filled == 0 || row.filled < row.quota {
-                                            Some(gap(ui))
-                                        } else if row.weak > 0 && row.covered {
-                                            Some(good(ui))
-                                        } else {
-                                            None
-                                        };
-                                        let text = match color {
-                                            Some(color) => RichText::new(&row.status).color(color),
-                                            None => RichText::new(&row.status),
-                                        };
-                                        ui.add_sized([status_width, ROW_HEIGHT], egui::Label::new(text).truncate());
                                     }
                                     None => {
                                         number_cell(ui, filled_width, "-");
                                         number_cell(ui, level_width, "-");
                                         number_cell(ui, level_width, "-");
-                                        ui.add_sized(
-                                            [status_width, ROW_HEIGHT],
-                                            egui::Label::new(RichText::new("waiting").color(muted(ui))),
-                                        );
                                     }
                                 }
                                 ui.end_row();
@@ -398,11 +351,9 @@ impl App {
         let squad = &view.squad;
 
         let spacing = 8.0;
-        let name_width = 148.0;
+        let name_width = 160.0;
         let age_width = 40.0;
         let number_width = 36.0;
-        let reason_width =
-            (ui.available_width() - name_width - age_width - number_width * 4.0 - spacing * 6.0 - 16.0).max(110.0);
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Sell candidates").strong());
@@ -413,18 +364,17 @@ impl App {
         });
         ui.add_space(3.0);
         egui::ScrollArea::both().id_salt("sell").auto_shrink([false, false]).show(ui, |ui| {
-            egui::Grid::new("sell").num_columns(7).striped(true).spacing([spacing, ROW_SPACING]).show(ui, |ui| {
+            egui::Grid::new("sell").num_columns(6).striped(true).spacing([spacing, ROW_SPACING]).show(ui, |ui| {
                 heading(ui, name_width, "Name", Align::LEFT);
                 heading(ui, age_width, "Age", Align::RIGHT);
                 heading(ui, number_width, "CA", Align::RIGHT);
                 heading(ui, number_width, "PA", Align::RIGHT);
                 heading(ui, number_width, "ACA", Align::RIGHT);
                 heading(ui, number_width, "APA", Align::RIGHT);
-                heading(ui, reason_width, "Reason", Align::LEFT);
                 ui.end_row();
                 if squad.sell.is_empty() {
                     ui.add_sized([name_width, ROW_HEIGHT], egui::Label::new(RichText::new("nobody").color(muted(ui))));
-                    for width in [age_width, number_width, number_width, number_width, number_width, reason_width] {
+                    for width in [age_width, number_width, number_width, number_width, number_width] {
                         ui.add_sized([width, ROW_HEIGHT], egui::Label::new(""));
                     }
                     ui.end_row();
@@ -437,10 +387,6 @@ impl App {
                     number_cell(ui, number_width, player.pa.to_string());
                     number_cell(ui, number_width, player.aca.to_string());
                     number_cell(ui, number_width, player.apa.to_string());
-                    ui.add_sized(
-                        [reason_width, ROW_HEIGHT],
-                        egui::Label::new(RichText::new(&sale.reason).color(muted(ui))).truncate(),
-                    );
                     ui.end_row();
                 }
             });
@@ -452,7 +398,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(
                 "The window reads the human manager's clubs, their teams and B teams, and never writes to the game. \
-                 It refreshes every 30 seconds; Pause stops the reads, Refresh reads at once.",
+                 It refreshes every 30 seconds; Refresh reads at once.",
             );
             ui.add_space(4.0);
             ui.strong("ACA and APA");
@@ -523,7 +469,7 @@ fn number_cell(ui: &mut egui::Ui, width: f32, text: impl Into<String>) {
 }
 
 /// A full-width group label, with the other columns left empty so the grid keeps its alignment.
-fn group_row(ui: &mut egui::Ui, name: &str, widths: [f32; 5]) {
+fn group_row(ui: &mut egui::Ui, name: &str, widths: &[f32]) {
     let text = RichText::new(name).small().strong().color(muted(ui));
     ui.add_sized([widths[0], ROW_HEIGHT], egui::Label::new(text));
     for width in widths.iter().skip(1) {
