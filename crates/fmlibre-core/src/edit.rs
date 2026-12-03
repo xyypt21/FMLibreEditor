@@ -1190,7 +1190,7 @@ impl Session {
             if player == except || self.process.read_u64(player + p.team)? != team {
                 continue;
             }
-            let shift = crate::players::person_shift(&self.process, p, player);
+            let shift = crate::players::person_shift(&self.process, p, c, player);
             let contract = self.process.read_u64(player + p.at(p.contract, shift))?;
             if is_user_pointer(contract)
                 && i64::from(self.process.read_bytes(contract + c.squad_number, 1)?[0]) == number

@@ -24,8 +24,6 @@ mod fixtures;
 mod game;
 mod game_pictures;
 mod graphics;
-/// FM27 成长工具的定向读取（本分支新增）。
-pub mod growth;
 mod health;
 mod heap;
 mod index;
@@ -73,8 +71,8 @@ pub use clauses::{
     release_clause_expiry, release_clause_never_expires,
 };
 pub use clubs::{
-    ClubDetails, ClubIndex, ClubSummary, Finances, League, SUPPORTER_MIX, SUPPORTER_TRAITS, leagues, read_club_details,
-    read_clubs,
+    ClubDetails, ClubIdentity, ClubIndex, ClubSummary, Finances, League, SUPPORTER_MIX, SUPPORTER_TRAITS, leagues,
+    read_club_details, read_clubs,
 };
 pub use coded::Coded;
 pub use cohesion::{COHESION_RANGE, CohesionPlan, CohesionSet};
@@ -117,7 +115,7 @@ pub use national::{
     OTHER_KINDS, SENIOR_KIND,
 };
 pub use object_pool::ObjectPool;
-pub use players::{Nation, PLAYABLE_RATING, PlayerIndex, PlayerSummary, is_woman, nations, read_players};
+pub use players::{Nation, PLAYABLE_RATING, PlayerIndex, PlayerSummary, TeamPlayer, is_woman, nations, read_players};
 pub use prize_money::{
     Competition, CompetitionPrizes, MOST_PRIZE, PrizeAmount, PrizeChange, PrizeEdit, PrizeError, PrizeMoney,
     PrizeReadError, PrizeStage, PrizeUnavailable, StagePrizes, competition_prizes,
@@ -163,7 +161,8 @@ pub use tactical_areas::area_options;
 pub use text::{fold, is_name_like, read_fm_string, read_name_entry};
 pub use timeline::{Earlier, Progress, RECORD_EVERY_DAYS, Timeline, timeline_fields, timeline_values};
 pub use transfer::{
-    Amounts, ClubMoney, ClubMove, FeePlan, MAX_FEE, MoveError, MovePlan, MoveTerms, Paid, PointerList, RoomMaker,
+    AgreedMove, Amounts, ClubMoney, ClubMove, FeePlan, MAX_FEE, MoveError, MovePlan, MoveTerms, Paid, PointerList,
+    RoomMaker,
 };
 pub use tree::Tree;
 pub use youth_intake::{City, INTAKE_AGE, Intake, IntakePlayer, IntakeTeam, MADE_BY_GAME, YouthIntakes};

@@ -10,11 +10,13 @@
 //! Nürnberg II), whose senior team the parent club names in a second list, its linked teams.
 //! The squad screen shows those beside the club's own (see [`Session::linked_teams`]).
 
+use std::collections::HashMap;
+
 use fmlibre_mem::is_user_pointer;
 use serde::{Deserialize, Serialize};
 
 use crate::clubs::{ClubIndex, ClubSummary};
-use crate::players::{PlayerIndex, PlayerSummary};
+use crate::players::{PlayerIndex, PlayerSummary, TeamPlayer, read_player};
 use crate::profile::TeamLayout;
 use crate::session::Session;
 use crate::transfer::{MoveError, Patch, Patches, PointerList};
@@ -153,34 +155,55 @@ impl Session {
         teams.into_iter().enumerate().map(|(index, team)| self.club_team(club, index, team, players)).collect()
     }
 
+    /// 该俱乐部运营的其他俱乐部的高级球队（例如 B 队），返回球队地址。
+    pub fn linked_team_addresses(&self, club: u64) -> Vec<u64> {
+        self.linked_team_entries(club).into_iter().map(|(team, ..)| team).collect()
+    }
+
     /// The teams of other clubs that `club` runs beside its own, in the game's order: each by the club it belongs to
     /// and its place in that club's list, which is how the editor reads and writes a team. Only reads. An entry is
     /// left out unless it is a team of a club `clubs` has, and in that club's own list of teams; so a layout that
     /// places the list wrongly shows no linked team rather than a wrong one. None where the layout has not placed it.
     pub fn linked_teams<'a>(&self, club: &ClubSummary, clubs: &'a ClubIndex) -> Vec<LinkedTeam<'a>> {
+        self.linked_team_entries(club.address)
+            .into_iter()
+            .filter_map(|(team, owner, uid, index)| {
+                let found = clubs.get(uid).filter(|found| found.address == owner)?;
+                Some(LinkedTeam { club: found, index, address: team })
+            })
+            .collect()
+    }
+
+    /// 每个关联球队的地址、所属俱乐部地址与 UID、以及它在所属俱乐部球队列表中的位置。
+    /// 只保留三项都成立的条目：球队指向一个俱乐部，该俱乐部有 UID，且球队在自己俱乐部的列表里。
+    fn linked_team_entries(&self, club: u64) -> Vec<(u64, u64, u32, usize)> {
         let (c, t) = (&self.layout.club, &self.layout.team);
         let Some(offset) = c.linked_teams else {
             return Vec::new();
         };
-        let entries = match PointerList::read(&self.process, club.address + offset) {
+        let entries = match PointerList::read(&self.process, club + offset) {
             Ok(Some(list)) if list.len() <= MOST_TEAMS => list.elements(&self.process).unwrap_or_default(),
             _ => return Vec::new(),
         };
-        let mut linked: Vec<LinkedTeam<'a>> = Vec::new();
+        let mut linked: Vec<(u64, u64, u32, usize)> = Vec::new();
         for team in entries {
-            let owner = is_user_pointer(team)
+            let Some(owner) = is_user_pointer(team)
                 .then(|| self.process.read_u64(team + t.club).ok())
                 .flatten()
-                .filter(|&owner| is_user_pointer(owner) && owner != club.address)
-                .and_then(|owner| {
-                    let uid = self.process.read_u32(owner + c.uid).ok()?;
-                    clubs.get(uid).filter(|found| found.address == owner)
-                });
-            let Some(owner) = owner else { continue };
-            let index = self.team_objects(owner).ok().and_then(|teams| teams.iter().position(|&other| other == team));
-            let Some(index) = index else { continue };
-            if !linked.iter().any(|seen| seen.club.uid == owner.uid && seen.index == index) {
-                linked.push(LinkedTeam { club: owner, index, address: team });
+                .filter(|&owner| is_user_pointer(owner) && owner != club)
+            else {
+                continue;
+            };
+            let Some(uid) = self.process.read_u32(owner + c.uid).ok().filter(|&uid| uid != 0) else {
+                continue;
+            };
+            let Some(index) =
+                self.team_objects_at(owner, uid).ok().and_then(|teams| teams.iter().position(|&other| other == team))
+            else {
+                continue;
+            };
+            if !linked.iter().any(|&(_, seen, _, seen_index)| seen == owner && seen_index == index) {
+                linked.push((team, owner, uid, index));
             }
         }
         linked
@@ -263,14 +286,14 @@ impl Session {
         self.undo_patches(&done.patches)
     }
 
-    /// Where the teams of `club` are in the game's memory, in its order, each pointing back at it.
-    pub fn team_objects(&self, club: &ClubSummary) -> Result<Vec<u64>, MoveError> {
+    /// 读取位于 `club`、UID 为 `uid` 的俱乐部的球队；每支球队都必须指回该俱乐部。
+    pub fn team_objects_at(&self, club: u64, uid: u32) -> Result<Vec<u64>, MoveError> {
         let (c, t) = (&self.layout.club, &self.layout.team);
-        let not_a_club = || MoveError::NotAClub { uid: club.uid };
-        if self.process.read_u32(club.address + c.uid)? != club.uid {
+        let not_a_club = || MoveError::NotAClub { uid };
+        if !is_user_pointer(club) || self.process.read_u32(club + c.uid)? != uid {
             return Err(not_a_club());
         }
-        let Some(list) = PointerList::read(&self.process, club.address + c.teams)? else {
+        let Some(list) = PointerList::read(&self.process, club + c.teams)? else {
             return Ok(Vec::new());
         };
         if list.len() > MOST_TEAMS {
@@ -278,11 +301,31 @@ impl Session {
         }
         let teams = list.elements(&self.process)?;
         for &team in &teams {
-            if !is_user_pointer(team) || self.process.read_u64(team + t.club)? != club.address {
+            if !is_user_pointer(team) || self.process.read_u64(team + t.club)? != club {
                 return Err(not_a_club());
             }
         }
         Ok(teams)
+    }
+
+    /// Where the teams of `club` are in the game's memory, in its order, each pointing back at it.
+    pub fn team_objects(&self, club: &ClubSummary) -> Result<Vec<u64>, MoveError> {
+        self.team_objects_at(club.address, club.uid)
+    }
+
+    /// 读取球队名单中的球员，从球员对象直接读取，不经过游戏的球员总表。
+    pub fn team_players(&self, team: u64) -> Result<Vec<TeamPlayer>, MoveError> {
+        let Some(list) = PointerList::read(&self.process, team + self.layout.team.players)? else {
+            return Ok(Vec::new());
+        };
+        let objects = list.elements(&self.process)?;
+        let mut shifts: HashMap<u64, u64> = HashMap::new();
+        Ok(objects
+            .into_iter()
+            .filter_map(|object| {
+                read_player(&self.process, &self.layout.player, &self.layout.contract, object, &mut shifts)
+            })
+            .collect())
     }
 
     /// Where the team `index` of `club` is in the game's memory (see [`ClubTeam::index`]).

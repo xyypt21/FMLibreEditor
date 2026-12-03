@@ -475,14 +475,14 @@ fn sample_players(session: &Session) -> Vec<SampledPlayer> {
     let Ok((begin, len)) = array.locate(&session.process, &session.plugin) else {
         return Vec::new();
     };
-    let (process, p) = (&session.process, &session.layout.player);
+    let (process, p, c) = (&session.process, &session.layout.player, &session.layout.contract);
     let mut shifts: HashMap<u64, u64> = HashMap::new();
     sampled_objects(process, begin, len)
         .into_iter()
         .filter_map(|object| {
             let mut bytes = process.read_bytes(object, p.end() as usize).ok()?;
             let class = u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes"));
-            let shift = *shifts.entry(class).or_insert_with(|| crate::players::person_shift(process, p, object));
+            let shift = *shifts.entry(class).or_insert_with(|| crate::players::person_shift(process, p, c, object));
             if shift > 0 {
                 bytes = process.read_bytes(object, (p.end() + shift) as usize).ok()?;
             }
