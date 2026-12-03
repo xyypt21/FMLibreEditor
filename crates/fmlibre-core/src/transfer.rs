@@ -696,7 +696,7 @@ impl From<fmlibre_mem::Error> for MoveError {
 
 /// A list of pointers the game keeps as `(begin, end, capacity)` at `header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PointerList {
+pub(crate) struct PointerList {
     header: u64,
     begin: u64,
     end: u64,
@@ -705,12 +705,12 @@ pub struct PointerList {
 
 impl PointerList {
     /// The list whose header is at `header`, or `None` when the header does not hold one.
-    pub fn read(process: &Process, header: u64) -> Result<Option<Self>, MoveError> {
+    pub(crate) fn read(process: &Process, header: u64) -> Result<Option<Self>, MoveError> {
         Self::read_up_to(process, header, LONGEST_LIST)
     }
 
     /// [`PointerList::read`], where a header of three zeros is a list with nothing in it and no buffer yet.
-    pub fn read_or_empty(process: &Process, header: u64) -> Result<Option<Self>, MoveError> {
+    pub(crate) fn read_or_empty(process: &Process, header: u64) -> Result<Option<Self>, MoveError> {
         if process.read_bytes(header, 24)?.iter().all(|&b| b == 0) {
             return Ok(Some(Self { header, begin: 0, end: 0, capacity: 0 }));
         }
@@ -718,7 +718,7 @@ impl PointerList {
     }
 
     /// [`PointerList::read`] for a list whose block may hold up to `longest` pointers.
-    pub fn read_up_to(process: &Process, header: u64, longest: u64) -> Result<Option<Self>, MoveError> {
+    pub(crate) fn read_up_to(process: &Process, header: u64, longest: u64) -> Result<Option<Self>, MoveError> {
         let bytes = process.read_bytes(header, 24)?;
         let word = |i: usize| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().expect("8 bytes"));
         let (begin, end, capacity) = (word(0), word(1), word(2));
@@ -731,13 +731,8 @@ impl PointerList {
         Ok(sane.then_some(Self { header, begin, end, capacity }))
     }
 
-    pub fn len(&self) -> u64 {
+    pub(crate) fn len(&self) -> u64 {
         (self.end - self.begin) / 8
-    }
-
-    /// Whether it holds no pointers.
-    pub fn is_empty(&self) -> bool {
-        self.end == self.begin
     }
 
     /// Where its first pointer is.
@@ -754,7 +749,7 @@ impl PointerList {
         [self.begin, self.end, self.capacity]
     }
 
-    pub fn elements(&self, process: &Process) -> Result<Vec<u64>, MoveError> {
+    pub(crate) fn elements(&self, process: &Process) -> Result<Vec<u64>, MoveError> {
         if self.end == self.begin {
             return Ok(Vec::new());
         }
@@ -1464,7 +1459,7 @@ impl Session {
     pub(crate) fn senior_team(&self, club: u64, club_uid: u32) -> Result<(u64, Option<PointerList>), MoveError> {
         let (process, layout) = (&self.process, &self.layout);
         let senior = match PointerList::read(process, club + layout.club.teams)? {
-            Some(teams) if !teams.is_empty() => process.read_u64(teams.begin)?,
+            Some(teams) if teams.len() > 0 => process.read_u64(teams.begin)?,
             _ => 0,
         };
         if !is_user_pointer(senior) || process.read_u64(senior + layout.team.club)? != club {

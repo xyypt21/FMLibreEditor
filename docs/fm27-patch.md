@@ -8,16 +8,10 @@
 
 - 基线：上游 `eb17f8f06007a570e550401358f6fa331bfb7610`（FM27 原先锁定的提交）。
 - 分支：`develop`。
-- 提交：
 
-```text
-01a5a06  Expose PointerList so targeted readers can walk the game's lists
-b56fdd3  Add targeted FM27 reads to the core
-f8f3c67  Fold the targeted reads into the club, player, squad and transfer modules
-```
-
-前两个提交先公开了 `PointerList`，再把 FM27 的定向读取整体搬进 core；第三个提交把这些读取
-拆回各自的领域模块，并删掉搬迁过程中产生的重复实现。最终没有遗留 `growth.rs`。
+补丁最终没有新增模块：所有读取都落在现有的 `clubs`、`players`、`squad`、`transfer` 模块里。
+开发过程中一度公开过 `PointerList`，后来读取整体搬进 core，公开已无必要，最终恢复为 crate
+内部可见。
 
 ## 为什么需要这些补丁
 
@@ -42,25 +36,22 @@ FM27 的成长窗口只读取少量对象：
 
 ### `crates/fmlibre-core/src/transfer.rs`
 
-**公开 `PointerList`**
+**复用内部的 `PointerList`**
 
-把 `PointerList` 及其读取方法从私有改为公开，并补上 `is_empty`：
+`PointerList` 是模块原有的列表解析器，解析 24 字节的 `(begin, end, capacity)` 列表头，
+按 8 字节读出元素。补丁没有公开它，新增的读取在 core 内部直接复用它：
 
 ```rust
-pub struct PointerList { /* begin, end, capacity */ }
+pub(crate) struct PointerList { /* begin, end, capacity */ }
 
 impl PointerList {
-    pub fn read(process: &Process, header: u64) -> Result<Option<Self>, MoveError>;
-    pub fn read_or_empty(process: &Process, header: u64) -> Result<Option<Self>, MoveError>;
-    pub fn read_up_to(process: &Process, header: u64, longest: u64) -> Result<Option<Self>, MoveError>;
-    pub fn len(&self) -> u64;
-    pub fn is_empty(&self) -> bool;
-    pub fn elements(&self, process: &Process) -> Result<Vec<u64>, MoveError>;
+    pub(crate) fn read(...);
+    pub(crate) fn read_or_empty(...);
+    pub(crate) fn read_up_to(...);
+    pub(crate) fn len(&self) -> u64;
+    pub(crate) fn elements(...) -> Result<Vec<u64>, MoveError>;
 }
 ```
-
-列表头是 24 字节的 `(begin, end, capacity)`，小端 `u64`；`elements` 按 8 字节读出元素。
-下游因此可以直接遍历球队、球员、报价等列表，而不必复制这段解析逻辑。
 
 **读取已同意的转会与租借**
 
@@ -210,7 +201,6 @@ impl Session {
 - `ClubIdentity`
 - `TeamPlayer`
 - `AgreedMove`
-- `PointerList`
 
 ### `crates/fmlibre-core/src/edit.rs`、`health.rs`
 
@@ -255,11 +245,11 @@ git push --force-with-lease origin develop
 
 补丁面集中在：
 
-- `transfer.rs` 的 `PointerList` 可见性与已同意转会读取；
+- `transfer.rs` 的已同意转会读取；
 - `clubs.rs` / `players.rs` / `squad.rs` 的新增读取；
 - `person_shift` 的签名和判据。
 
-冲突通常落在 `transfer.rs` 的 `PointerList` 附近，以及 `players.rs` 的 `person_shift` 调用点。
+冲突通常落在 `transfer.rs` 的 `agreed_moves` 附近，以及 `players.rs` 的 `person_shift` 调用点。
 如果上游已经提供同类接口，优先删除本仓库的重复实现，改为调用上游接口。
 
 ## 回退
