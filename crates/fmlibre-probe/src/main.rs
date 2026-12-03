@@ -8235,16 +8235,22 @@ fn training_history(
     let mut histories = Vec::new();
     let mut vectors: HashMap<u32, (u64, [u64; 3])> = HashMap::new();
     for &(id, begin, end, header, capacity) in &nodes {
+        // A history the game has not given a buffer yet: its vector is all zeros (see `read_list`).
+        let empty = [begin, end, capacity] == [0; 3];
         ensure!(
-            is_user_pointer(begin) && end >= begin && (end - begin).is_multiple_of(12) && end - begin <= 12 * 4000,
+            empty
+                || (is_user_pointer(begin)
+                    && end >= begin
+                    && (end - begin).is_multiple_of(12)
+                    && end - begin <= 12 * 4000),
             "person {id}: the history does not check out"
         );
         ensure!(
-            capacity >= end && (capacity - begin).is_multiple_of(12),
+            empty || (capacity >= end && (capacity - begin).is_multiple_of(12)),
             "person {id}: the history's capacity does not check out"
         );
         vectors.insert(id, (header, [begin, end, capacity]));
-        let bytes = process.read_bytes(begin, (end - begin) as usize)?;
+        let bytes = if end > begin { process.read_bytes(begin, (end - begin) as usize)? } else { Vec::new() };
         let entries: Vec<[u8; 12]> = bytes.as_chunks::<12>().0.to_vec();
         histories.push((id, begin, entries));
     }
