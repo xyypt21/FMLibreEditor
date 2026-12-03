@@ -24,6 +24,8 @@ mod fixtures;
 mod game;
 mod game_pictures;
 mod graphics;
+/// FM27 成长工具的定向读取（本分支新增）。
+pub mod growth;
 mod health;
 mod heap;
 mod index;
