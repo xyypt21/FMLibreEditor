@@ -883,7 +883,7 @@ impl Session {
 type KeptManager = Option<(u64, Option<(u64, u64)>)>;
 
 /// 游戏中唯一的转会经理；只要 vtable 仍在就继续使用（读档后游戏会创建新的经理）。
-/// 连类都找不到的基址也会记住，避免每次刷新都重复搜索。
+/// 找不到的基址也会记住，避免每次刷新都重复校验。
 fn transfer_manager(session: &Session, class: &str) -> Option<u64> {
     static KEPT: Mutex<KeptManager> = Mutex::new(None);
     let base = session.plugin.base;
@@ -906,33 +906,21 @@ fn transfer_manager(session: &Session, class: &str) -> Option<u64> {
     found.map(|(manager, _)| manager)
 }
 
-/// 查找转会经理：优先使用目前已读取版本中位于训练经理之前的静态指针；该检查失败时，
-/// 再查找该类唯一的对象。
+/// 查找转会经理：在目前已读取的版本中，它的静态指针位于训练经理之前固定距离；
+/// 读出候选对象后再用类名校验。校验失败就放弃，不再扫描插件。
 fn find_transfer_manager(session: &Session, class: &str) -> Option<u64> {
     let (process, plugin) = (&session.process, &session.plugin);
     let expected = rtti::mangled(class);
-    let before_training = session
+    let rva = session
         .profile
         .as_ref()
         .and_then(|profile| profile.training_manager)
-        .and_then(|rva| rva.checked_sub(TRAINING_TO_TRANSFER));
-    if let Some(rva) = before_training
-        && let Ok(manager) = process.read_u64(plugin.base + rva)
-        && is_user_pointer(manager)
-        && rtti::class_of(process, plugin, manager).is_some_and(|name| name == expected)
-    {
-        return Some(manager);
-    }
-    let vtables = rtti::vtables(process, plugin, class);
-    if vtables.is_empty() {
+        .and_then(|rva| rva.checked_sub(TRAINING_TO_TRANSFER))?;
+    let manager = process.read_u64(plugin.base + rva).ok()?;
+    if !is_user_pointer(manager) {
         return None;
     }
-    let objects = rtti::objects(process, plugin, &vtables).ok()?;
-    let managers: Vec<u64> = objects.into_values().flatten().collect();
-    match managers[..] {
-        [one] => Some(one),
-        _ => None,
-    }
+    rtti::class_of(process, plugin, manager).is_some_and(|name| name == expected).then_some(manager)
 }
 
 pub(crate) fn removal_patches(list: &PointerList, index: usize, elements: &[u64], patches: &mut Patches) {
