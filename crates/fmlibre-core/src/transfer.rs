@@ -32,7 +32,6 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
 
 use fmlibre_mem::{Process, is_user_pointer};
 use serde::{Deserialize, Serialize};
@@ -803,7 +802,7 @@ impl Session {
         let Some(t) = self.layout.transfers.as_ref() else {
             return Ok(Vec::new());
         };
-        let Some(manager) = transfer_manager(self, &t.manager_class) else {
+        let Some(manager) = find_transfer_manager(self, &t.manager_class) else {
             return Ok(Vec::new());
         };
         let offers =
@@ -877,33 +876,6 @@ impl Session {
         moves.dedup_by_key(|moved| moved.uid);
         Ok(moves)
     }
-}
-
-/// 转会经理缓存：找到它时所属的插件基址，以及经理地址和 vtable；该基址下没找到时记录 `None`。
-type KeptManager = Option<(u64, Option<(u64, u64)>)>;
-
-/// 游戏中唯一的转会经理；只要 vtable 仍在就继续使用（读档后游戏会创建新的经理）。
-/// 找不到的基址也会记住，避免每次刷新都重复校验。
-fn transfer_manager(session: &Session, class: &str) -> Option<u64> {
-    static KEPT: Mutex<KeptManager> = Mutex::new(None);
-    let base = session.plugin.base;
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((kept_base, found)) = *kept
-        && kept_base == base
-    {
-        match found {
-            Some((manager, vtable)) if session.process.read_u64(manager).ok() == Some(vtable) => {
-                return Some(manager);
-            }
-            None => return None,
-            // vtable 变了：游戏创建了新的经理，需要重新查找。
-            Some(_) => {}
-        }
-    }
-    let found = find_transfer_manager(session, class)
-        .and_then(|manager| session.process.read_u64(manager).ok().map(|vtable| (manager, vtable)));
-    *kept = Some((base, found));
-    found.map(|(manager, _)| manager)
 }
 
 /// 查找转会经理：在目前已读取的版本中，它的静态指针位于训练经理之前固定距离；
