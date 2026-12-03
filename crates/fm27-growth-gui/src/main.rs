@@ -69,6 +69,8 @@ struct App {
     events: Receiver<Event>,
     settings: GrowthSettings,
     sent_settings: GrowthSettings,
+    /// The settings as they were read at start, to save only when this window changed them.
+    loaded_settings: GrowthSettings,
     connected: bool,
     running: bool,
     plan: Option<PlanView>,
@@ -86,6 +88,7 @@ impl App {
             events,
             settings,
             sent_settings: GrowthSettings::default(),
+            loaded_settings: GrowthSettings::default(),
             connected: false,
             running: false,
             plan: None,
@@ -94,6 +97,7 @@ impl App {
             show_rules: false,
         };
         app.sent_settings = app.settings.clone();
+        app.loaded_settings = app.settings.clone();
         app.push_log(format!("Settings: {}", settings_path().display()));
         app.push_log("Waiting for the game…".to_owned());
         app
@@ -178,20 +182,16 @@ impl App {
             ui.add(egui::DragValue::new(&mut self.settings.max_age).speed(1.0).range(0..=60));
             ui.end_row();
 
-            ui.label("Age 1 (ratio 1 through this age)");
-            ui.add(egui::DragValue::new(&mut self.settings.cap.age1).speed(1.0).range(0..=60));
+            ui.label("70% of PA through age");
+            ui.add(egui::DragValue::new(&mut self.settings.cap.age70).speed(1.0).range(0..=60));
             ui.end_row();
 
-            ui.label("Ratio 1 (of PA)");
-            ui.add(egui::DragValue::new(&mut self.settings.cap.ratio1).speed(0.1).range(0.01..=1.0).max_decimals(1));
+            ui.label("80% of PA through age");
+            ui.add(egui::DragValue::new(&mut self.settings.cap.age80).speed(1.0).range(0..=60));
             ui.end_row();
 
-            ui.label("Age 2 (PA from this age)");
-            ui.add(egui::DragValue::new(&mut self.settings.cap.age2).speed(1.0).range(0..=60));
-            ui.end_row();
-
-            ui.label("Ratio 2 (of PA before age 2)");
-            ui.add(egui::DragValue::new(&mut self.settings.cap.ratio2).speed(0.1).range(0.01..=1.0).max_decimals(1));
+            ui.label("90% of PA through age");
+            ui.add(egui::DragValue::new(&mut self.settings.cap.age90).speed(1.0).range(0..=60));
             ui.end_row();
         });
 
@@ -263,20 +263,24 @@ impl App {
         ui.add_space(6.0);
         ui.strong("Age cap (share of PA)");
         egui::Grid::new("rules_cap").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-            ui.label(format!("Age {}.0 and below", cap.age1));
-            ui.label(format!("{:.0}% of PA", cap.ratio1 * 100.0));
+            ui.label(format!("Age {}.0 and below", cap.age70));
+            ui.label("70% of PA");
             ui.end_row();
-            ui.label(format!("Age {}.1 to {}.9", cap.age1, cap.age2.saturating_sub(1)));
-            ui.label(format!("{:.0}% of PA", cap.ratio2 * 100.0));
+            ui.label(format!("Age {}.1 to {}.0", cap.age70, cap.age80));
+            ui.label("80% of PA");
             ui.end_row();
-            ui.label(format!("Age {}.0 and above", cap.age2));
+            ui.label(format!("Age {}.1 to {}.0", cap.age80, cap.age90));
+            ui.label("90% of PA");
+            ui.end_row();
+            ui.label(format!("Age {}.1 and above", cap.age90));
             ui.label("PA itself (100%)");
             ui.end_row();
         });
         ui.label(
             egui::RichText::new(format!(
-                "Only exactly {}.0 takes the first step: {}.1 is already in the second. The cap does not interpolate.",
-                cap.age1, cap.age1
+                "Each age is the last one at its share: exactly {}.0 takes 70%, and {}.1 already 80%. The cap does not \
+                 interpolate.",
+                cap.age70, cap.age70
             ))
             .small()
             .weak(),
@@ -343,12 +347,15 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // The squad window shares this file. Save only the fields this window owns, so its formation survives.
-        let settings = &self.settings;
-        update_settings(|saved| {
-            saved.monthly_gain = settings.monthly_gain;
-            saved.max_age = settings.max_age;
-            saved.cap = settings.cap;
-        });
+        // The squad window shares this file. Save only the fields this window owns, and only when they changed, so a
+        // stale copy never overwrites what the other window wrote.
+        if self.settings != self.loaded_settings && self.settings.validate().is_ok() {
+            let settings = &self.settings;
+            update_settings(|saved| {
+                saved.monthly_gain = settings.monthly_gain;
+                saved.max_age = settings.max_age;
+                saved.cap = settings.cap;
+            });
+        }
     }
 }

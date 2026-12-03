@@ -2,9 +2,9 @@
 //!
 //! Each in-game month change adds [`GrowthSettings::monthly_gain`] CA to every player of every team the human
 //! managers run, as long as he is younger than [`GrowthSettings::max_age`] and the gain stays within his age cap. The
-//! cap is a share of PA in steps: [`CapRule::ratio1`] of PA through [`CapRule::age1`], [`CapRule::ratio2`] of PA before
-//! [`CapRule::age2`], and PA itself from there on. The rules follow the FM27 growth tool (`20261118-fm27-tool`), except
-//! that the cap no longer rises linearly between the two ages.
+//! cap is a share of PA in steps: 70% of PA through [`CapRule::age70`], 80% through [`CapRule::age80`], 90% through
+//! [`CapRule::age90`], and PA itself from there on. The rules follow the FM27 growth tool (`20261118-fm27-tool`), except
+//! that the cap no longer rises linearly between the ages.
 //!
 //! This module keeps only the reads and writes the window needs; the growth rules themselves live in
 //! `fm27-growth-model`, shared with the squad window, while the targeted roster reads it uses are `fmlibre-core`'s own

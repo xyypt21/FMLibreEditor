@@ -18,7 +18,7 @@ use eframe::egui;
 use egui::{Align, Color32, RichText};
 use fm27_growth_model::{
     DEFAULT_FORMATION, GrowthSettings, formation_text, load_formation, load_settings, parse_formation, position_counts,
-    save_formation,
+    save_formation, update_settings,
 };
 
 use worker::{Command, Event, SquadView};
@@ -106,6 +106,9 @@ struct App {
     status: String,
     error: Option<String>,
     show_rules: bool,
+    show_settings: bool,
+    /// Whether the ACA/APA settings were edited and are to be saved on exit.
+    settings_dirty: bool,
 }
 
 impl App {
@@ -128,6 +131,8 @@ impl App {
             status: "Looking for the game…".to_owned(),
             error: None,
             show_rules: false,
+            show_settings: false,
+            settings_dirty: false,
         }
     }
 
@@ -170,6 +175,9 @@ impl App {
             }
             if ui.button("Rules").clicked() {
                 self.show_rules = true;
+            }
+            if ui.button("ACA / APA settings").clicked() {
+                self.show_settings = true;
             }
             ui.separator();
             if let Some(error) = &self.error {
@@ -231,6 +239,7 @@ impl App {
             highest: Option<i32>,
             weakest: Option<i32>,
             missing: usize,
+            score: i32,
         }
         // The last report, matched to the positions in editing order, so the counts can change without borrowing the
         // view while the table is edited.
@@ -247,20 +256,25 @@ impl App {
                         highest: line.highest_apa(),
                         weakest: line.weakest_apa(),
                         missing: line.missing,
+                        score: line.gap_score,
                     })
             })
             .collect();
 
         // Keep one line free under the table, so the summary stays visible instead of being pushed out of the window.
-        let gaps: Vec<String> = self
+        // Positions short of depth are scored by how far their uncovered weak players fall below the floor, worst first.
+        let mut gaps: Vec<(&str, i32, usize)> = self
             .counts
             .iter()
             .zip(rows.iter())
             .filter_map(|((position, _), row)| {
                 let row = row.as_ref()?;
-                (row.missing > 0).then(|| format!("{position} x{}", row.missing))
+                (row.missing > 0).then_some((position.as_str(), row.score, row.missing))
             })
             .collect();
+        gaps.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let gaps: Vec<String> =
+            gaps.iter().map(|(position, score, missing)| format!("{position} {score} (x{missing})")).collect();
         let footer = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
 
         let spacing = 10.0;
@@ -398,8 +412,8 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(
                 "The window reads the human manager's clubs, their teams and B teams, and never writes to the game; it \
-                 only writes formation.json. It reconnects every 3 seconds while the game is missing, reads the squad \
-                 every 30 seconds, and Refresh reads at once.",
+                 only writes formation.json and the shared settings file. It reconnects every 3 seconds while the game \
+                 is missing, reads the squad every 30 seconds, and Refresh reads at once.",
             );
             ui.add_space(4.0);
             ui.strong("ACA and APA");
@@ -418,15 +432,15 @@ impl App {
                 number(settings.apa_shortfall_years)
             ));
             ui.label(format!(
-                "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is {} × PA at age {} or younger, \
-                 {} × PA above {} until {}, and PA itself from {} on.",
+                "ACA = max(CA, min(CA after {} years, the age cap, APA)). The age cap is 70% × PA at age {} or younger, \
+                 80% × PA from {}.1 through {}, 90% × PA from {}.1 through {}, and PA itself from {}.1 on.",
                 number(settings.aca_growth_years),
-                number(settings.cap.ratio1 as f32),
-                settings.cap.age1,
-                number(settings.cap.ratio2 as f32),
-                settings.cap.age1,
-                settings.cap.age2,
-                settings.cap.age2
+                settings.cap.age70,
+                settings.cap.age70,
+                settings.cap.age80,
+                settings.cap.age80,
+                settings.cap.age90,
+                settings.cap.age90
             ));
             ui.add_space(4.0);
             ui.strong("Depth");
@@ -447,7 +461,8 @@ impl App {
             );
             ui.label(
                 "High and Low are the highest and lowest APA in the position. Needs depth at the bottom of the window \
-                 adds up the weak players still without a cover.",
+                 scores every position short of depth: floor − APA + 1 for each weak player still without a cover, \
+                 added up. The worst positions come first.",
             );
             ui.add_space(4.0);
             ui.strong("Sell");
@@ -455,7 +470,7 @@ impl App {
                 "Only a left-over player is listed: older than {}, or older than {} with an APA at or below the floor. An \
                  unknown age is never listed, and the list is oldest first.",
                 settings.max_age,
-                number(f32::from(settings.max_age) - settings.apa_shortfall_years)
+                number(settings.sell_age())
             ));
             ui.label(
                 "A player on the transfer list is left out, since his club is already selling him. A player on loan at \
@@ -469,10 +484,107 @@ impl App {
             ui.strong("Settings");
             ui.label(
                 "The formation is read from `%APPDATA%\\fm27-growth\\formation.json` at start and the last valid one is \
-                 saved there when the window closes. The growth settings are shared with the growth window and are \
-                 edited there.",
+                 saved there when the window closes. The ACA and APA parameters are shared with the growth window \
+                 through `settings.json`; they can also be edited here under ACA / APA settings and are saved when this \
+                 window closes.",
             );
         });
+    }
+
+    /// The inputs of ACA and APA, editable; a valid edit is sent to the worker at once and saved when the window closes.
+    fn settings_body(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("These are the inputs of ACA and APA, shared with the growth window through settings.json.")
+                .small()
+                .color(muted(ui)),
+        );
+        ui.add_space(4.0);
+        let mut changed = false;
+        egui::Grid::new("aca_apa_settings").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+            ui.label("CA gain per month");
+            changed |= ui.add(egui::DragValue::new(&mut self.settings.monthly_gain).range(1..=50)).changed();
+            ui.end_row();
+
+            ui.label("Max age (no growth at or above)");
+            changed |= ui.add(egui::DragValue::new(&mut self.settings.max_age).speed(1.0).range(0..=60)).changed();
+            ui.end_row();
+
+            ui.label("Sell age (weak left-over players over this)");
+            let mut sell_age = self.settings.sell_age().round() as u16;
+            let response = ui.add(egui::DragValue::new(&mut sell_age).speed(1.0).range(0..=60));
+            if response.changed() {
+                self.settings.sell_age = Some(sell_age);
+            }
+            changed |= response.changed();
+            ui.end_row();
+
+            ui.label("APA growth years");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut self.settings.apa_shortfall_years)
+                        .speed(0.1)
+                        .range(0.1..=10.0)
+                        .max_decimals(1),
+                )
+                .changed();
+            ui.end_row();
+
+            ui.label("ACA growth years");
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut self.settings.aca_growth_years)
+                        .speed(0.1)
+                        .range(0.1..=10.0)
+                        .max_decimals(1),
+                )
+                .changed();
+            ui.end_row();
+
+            for (label, age) in [
+                ("70% of PA through age", &mut self.settings.cap.age70),
+                ("80% of PA through age", &mut self.settings.cap.age80),
+                ("90% of PA through age", &mut self.settings.cap.age90),
+            ] {
+                ui.label(label);
+                changed |= ui.add(egui::DragValue::new(age).speed(1.0).range(0..=60)).changed();
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.strong("Formulas");
+        let settings = &self.settings;
+        let a_year = settings.monthly_gain * 12;
+        ui.label(format!("CA after N years = CA + {a_year} × N, so {a_year} CA a year."));
+        ui.label(format!(
+            "APA = min(PA, CA at age {}, CA after {} years).",
+            settings.max_age,
+            number(settings.apa_shortfall_years)
+        ));
+        ui.label(format!(
+            "ACA = max(CA, min(CA after {} years, the age cap, APA)).",
+            number(settings.aca_growth_years)
+        ));
+        ui.label(format!(
+            "Age cap: 70% of PA through {}, 80% through {}, 90% through {}, PA itself after.",
+            settings.cap.age70, settings.cap.age80, settings.cap.age90
+        ));
+        ui.label(format!(
+            "Sell: over {}, or over {} with APA at or below the floor.",
+            settings.max_age,
+            number(settings.sell_age())
+        ));
+
+        if let Err(error) = self.settings.validate() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(error).color(gap(ui)));
+        }
+        if changed {
+            self.settings_dirty = true;
+            if self.settings.validate().is_ok() {
+                self.send(Command::Settings(self.settings.clone()));
+            }
+        }
     }
 }
 
@@ -543,6 +655,17 @@ impl eframe::App for App {
             self.show_rules = open;
         }
 
+        if self.show_settings {
+            let mut open = self.show_settings;
+            egui::Window::new("ACA / APA settings")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(380.0)
+                .show(ui.ctx(), |ui| self.settings_body(ui));
+            self.show_settings = open;
+        }
+
         ui.ctx().request_repaint_after(Duration::from_millis(200));
     }
 
@@ -551,5 +674,18 @@ impl eframe::App for App {
         let counts = parse_formation(&self.settings.formation)
             .map_or_else(|_| default_counts(), |formation| position_counts(&formation));
         let _ = save_formation(&counts);
+        // The growth window shares this file. Save only the ACA/APA inputs this window owns, and only when they changed,
+        // so a stale copy never overwrites what the other window wrote.
+        if self.settings_dirty && self.settings.validate().is_ok() {
+            let settings = &self.settings;
+            update_settings(|saved| {
+                saved.monthly_gain = settings.monthly_gain;
+                saved.max_age = settings.max_age;
+                saved.apa_shortfall_years = settings.apa_shortfall_years;
+                saved.aca_growth_years = settings.aca_growth_years;
+                saved.cap = settings.cap;
+                saved.sell_age = settings.sell_age;
+            });
+        }
     }
 }

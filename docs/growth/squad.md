@@ -18,6 +18,7 @@ ca_after_years(ca, years) = round(ca + monthly_gain × 12 × years)
 
 - `cap` 与增长窗口相同，是阶梯上限，不做线性插值；
 - 默认 `monthly_gain = 2`、`max_age = 23`、`apa_shortfall_years = 2.0`、`aca_growth_years = 0.5`；
+- 这些参数在窗口的 **ACA / APA settings** 里修改，表格会立即按新参数重算，关闭窗口时写入共享的设置文件；
 - 这两个 `*_years` 只影响预测，不改变实际写入。
 
 ## 阵型与深度配额
@@ -65,12 +66,13 @@ floor    = 已填槽位 APA 从低到高排序后，第 ceil(20% × 槽位数) �
 weak     = 某位置已选球员中 APA <= floor 的人数
 cover    = 落选、能踢该位置、APA > floor 的球员，按 APA 从高到低
 missing  = max(weak 数 - cover 数, 0)
+score    = 没有 cover 的薄弱球员逐个 (floor - APA + 1) 之和
 ```
 
 - `floor` 按“已填槽位”统计：一个球员占多个位置时会重复计入；
 - `floor` 相同值的球员都算薄弱；
-- 一个薄弱球员最多配一个 cover，两个最多配两个；
-- 表格只显示 `Filled`（已填/配额）、`High`（最高 APA）、`Low`（最低 APA）；底部 `Needs depth` 汇总各位置的 `missing`。
+- 一个薄弱球员最多配一个 cover，两个最多配两个；cover 先抵消最薄弱的球员；
+- 表格只显示 `Filled`（已填/配额）、`High`（最高 APA）、`Low`（最低 APA）；底部 `Needs depth` 按 `score` 从高到低列出缺少深度的位置，并附 `missing` 人数。
 
 ## 出售
 
@@ -79,10 +81,10 @@ missing  = max(weak 数 - cover 数, 0)
 ```text
 age > max_age
 或
-age > max_age - apa_shortfall_years 且 APA <= floor
+age > sell_age 且 APA <= floor
 ```
 
-年龄未知的球员不列出。窗口按年龄从大到小排列。
+`sell_age` 可以在 **ACA / APA settings** 里单独设置，修改后保存到 `settings.json` 的 `sell_age`；未设置时沿用原来的 `max_age - apa_shortfall_years`。年龄未知的球员不列出。窗口按年龄从大到小排列。
 
 已挂牌（transfer listed）的球员不列出，因为俱乐部已经在卖他。租借挂牌（loan listed）目前不影响出售列表。
 
@@ -120,4 +122,4 @@ age > max_age - apa_shortfall_years 且 APA <= floor
 %APPDATA%\fm27-growth\settings.json
 ```
 
-增长窗口只保存自己的数值字段，阵容窗口只保存 `formation.json`，两边不会互相覆盖。
+增长窗口只保存 `monthly_gain`、`max_age` 和 `cap`，阵容窗口只保存自己改过的 `monthly_gain`、`max_age`、`sell_age`、`apa_shortfall_years`、`aca_growth_years` 和 `cap`；两边都先重新读取文件再写回，不会互相覆盖。

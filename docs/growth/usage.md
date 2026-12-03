@@ -52,12 +52,13 @@
   "max_age": 23,
   "apa_shortfall_years": 2.0,
   "aca_growth_years": 0.5,
-  "cap": { "age1": 18, "ratio1": 0.6, "age2": 21, "ratio2": 0.9 },
+  "cap": { "age70": 18, "age80": 20, "age90": 22 },
+  "sell_age": null,
   "formation": "GK 1, WBL 1, WBR 1, DC 3, MC 2, AML 1, AMR 1, ST 1"
 }
 ```
 
-增长窗口保存 `monthly_gain`、`max_age` 和 `cap`。阵型不再写回这个文件，而是单独保存在 `formation.json`（见[阵容窗口](#阵容窗口)）；`settings.json` 里的 `formation` 只在 `formation.json` 缺失或无效时作为后备。两个窗口退出时都不会覆盖对方的字段。`apa_shortfall_years` 和 `aca_growth_years` 目前只在设置文件里，供阵容窗口的 ACA/APA 使用。
+增长窗口保存 `monthly_gain`、`max_age` 和 `cap`。阵型不再写回这个文件，而是单独保存在 `formation.json`（见[阵容窗口](#阵容窗口)）；`settings.json` 里的 `formation` 只在 `formation.json` 缺失或无效时作为后备。阵容窗口的 **ACA / APA settings** 可以修改 `monthly_gain`、`max_age`、`sell_age`、`apa_shortfall_years`、`aca_growth_years` 和 `cap`，关闭阵容窗口时保存；`sell_age` 为 `null` 时沿用原来的 `max_age - apa_shortfall_years`。两个窗口都只写自己改过的字段，不会覆盖对方的修改。
 
 ## 常见问题
 

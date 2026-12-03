@@ -58,6 +58,8 @@ pub struct PositionLine {
     pub covers: Vec<SquadEntry>,
     /// How many weak players still have no cover.
     pub missing: usize,
+    /// How far those uncovered weak players fall below the floor: `floor − APA + 1` each, summed; 0 without a gap.
+    pub gap_score: i32,
 }
 
 impl PositionLine {
@@ -144,16 +146,27 @@ pub fn build_squad(candidates: &[Candidate], settings: &GrowthSettings) -> Resul
                 weak: 0,
                 covers: Vec::new(),
                 missing: 0,
+                gap_score: 0,
             });
             continue;
         }
-        let weak = match floor {
-            Some(floor) => chosen.iter().filter(|player| player.apa <= floor).count(),
-            None => 0,
+        let weak_apas: Vec<i32> = match floor {
+            Some(floor) => chosen.iter().filter(|player| player.apa <= floor).map(|player| player.apa).collect(),
+            None => Vec::new(),
         };
+        let weak = weak_apas.len();
         let covers = internal_cover(position, &unused, floor, weak);
         let missing = weak.saturating_sub(covers.len());
-        positions.push(PositionLine { position: position.clone(), quota: *quota, chosen, weak, covers, missing });
+        let gap_score = gap_score(floor.unwrap_or_default(), &weak_apas, missing);
+        positions.push(PositionLine {
+            position: position.clone(),
+            quota: *quota,
+            chosen,
+            weak,
+            covers,
+            missing,
+            gap_score,
+        });
     }
 
     let unique = {
@@ -369,19 +382,31 @@ fn internal_cover(position: &str, unused: &[SquadEntry], floor: Option<i32>, wan
     covers
 }
 
-/// The left-over players the sell rules allow, with the reason: older than `max_age`, or older than
-/// `max_age - apa_shortfall_years` with an APA at or below the floor. Players without a known age are never listed.
+/// How far the weak players left without a cover fall below the floor: `floor − APA + 1` each, summed. A cover takes
+/// the weakest weak player first, so the stronger weak players are the ones left over.
+fn gap_score(floor: i32, weak_apas: &[i32], missing: usize) -> i32 {
+    if missing == 0 {
+        return 0;
+    }
+    let mut weak = weak_apas.to_vec();
+    weak.sort_unstable(); // weakest first
+    weak.iter().skip(weak.len().saturating_sub(missing)).map(|apa| floor - apa + 1).sum()
+}
+
+/// The left-over players the sell rules allow, with the reason: older than `max_age`, or older than `sell_age` with
+/// an APA at or below the floor. Players without a known age are never listed.
 fn sell_candidates(unused: &[SquadEntry], floor: Option<i32>, settings: &GrowthSettings) -> Vec<Sale> {
-    let cutoff = f32::from(settings.max_age) - settings.apa_shortfall_years;
+    let max_age = f32::from(settings.max_age);
+    let sell_age = settings.sell_age();
     unused
         .iter()
         .filter(|player| !player.transfer_listed)
         .filter_map(|player| {
             let age = player.age?;
-            let reason = if age > f32::from(settings.max_age) {
-                format!("over {} and not in the squad", number(f32::from(settings.max_age)))
-            } else if age > cutoff && floor.is_some_and(|floor| player.apa <= floor) {
-                format!("over {}, APA {} <= floor {}", number(cutoff), player.apa, floor.unwrap_or_default())
+            let reason = if age > max_age {
+                format!("over {max_age} and not in the squad")
+            } else if age > sell_age && floor.is_some_and(|floor| player.apa <= floor) {
+                format!("over {}, APA {} <= floor {}", number(sell_age), player.apa, floor.unwrap_or_default())
             } else {
                 return None;
             };
@@ -482,10 +507,10 @@ mod tests {
         assert_eq!(predict_apa(100, 150, Some(23.0), &settings), 100); // too old to project
         assert_eq!(predict_apa(100, 150, None, &settings), 100); // unknown age
 
-        assert_eq!(predict_aca(100, 150, Some(18.0), &settings), 100); // cap at 18 is 90, already above
-        assert_eq!(predict_aca(80, 150, Some(18.0), &settings), 90); // cap wins over half a year
+        assert_eq!(predict_aca(100, 150, Some(18.0), &settings), 105); // the cap at 18 is 105, half a year is 112
+        assert_eq!(predict_aca(80, 150, Some(18.0), &settings), 92); // half a year is 12 CA, under the cap
         assert_eq!(predict_aca(80, 200, Some(21.0), &settings), 92); // half a year is 12 CA, under PA
-        assert_eq!(predict_aca(140, 150, Some(21.0), &settings), 150); // limited by PA and APA
+        assert_eq!(predict_aca(140, 150, Some(21.0), &settings), 140); // the cap at 21 is 135, already above
         assert_eq!(predict_aca(80, 150, None, &settings), 80);
     }
 
@@ -558,7 +583,15 @@ mod tests {
         assert_eq!(gk.weak, 1); // the floor is the lower of the two APAs
         assert_eq!(gk.covers.len(), 1);
         assert_eq!(gk.missing, 0);
+        assert_eq!(gk.gap_score, 0);
         assert!(gk.status().starts_with("covered by"));
+    }
+
+    #[test]
+    fn a_gap_is_scored_by_how_far_its_uncovered_weak_players_fall() {
+        assert_eq!(gap_score(40, &[10, 30], 2), 42); // floor − 10 + 1, and floor − 30 + 1
+        assert_eq!(gap_score(40, &[10, 30], 1), 11); // a cover takes the weaker one first
+        assert_eq!(gap_score(40, &[10, 30], 0), 0);
     }
 
     #[test]
@@ -594,6 +627,30 @@ mod tests {
         assert!(
             report.sell[0].player.age.unwrap_or_default() >= report.sell.last().unwrap().player.age.unwrap_or_default()
         );
+    }
+
+    #[test]
+    fn max_age_and_sell_age_are_separate_cutoffs() {
+        let mut players = Vec::new();
+        for (uid, position) in (1..=8).zip(["gk", "gk", "dc", "dc", "dc", "dc", "mc", "st"]) {
+            players.push(candidate(uid, "Squad", Some(20.0), 150, 200, &[position]));
+        }
+        players.push(candidate(20, "Old", Some(24.0), 100, 150, &["sw"]));
+        players.push(candidate(21, "Cutoff", Some(22.0), 20, 60, &["sw"]));
+        players.push(candidate(22, "Young", Some(21.0), 20, 60, &["sw"]));
+
+        let mut settings = settings(); // max_age 23
+        settings.sell_age = Some(20);
+        let report = build_squad(&players, &settings).unwrap();
+        let names: Vec<_> = report.sell.iter().map(|sale| sale.player.name.as_str()).collect();
+        assert!(names.contains(&"Young")); // 21 > 20 and weak
+        assert!(names.contains(&"Cutoff"));
+        assert!(names.contains(&"Old")); // 24 > 23, whatever his APA
+
+        settings.sell_age = Some(30);
+        let report = build_squad(&players, &settings).unwrap();
+        let names: Vec<_> = report.sell.iter().map(|sale| sale.player.name.as_str()).collect();
+        assert_eq!(names, ["Old"]); // only the hard max_age cutoff remains
     }
 
     #[test]

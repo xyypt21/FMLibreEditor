@@ -9,20 +9,22 @@ use serde::{Deserialize, Serialize};
 /// The formation the squad window starts with: eleven starters in the game's position keys, as the user writes them.
 pub const DEFAULT_FORMATION: &str = "GK 1, WBL 1, WBR 1, DC 3, MC 2, AML 1, AMR 1, ST 1";
 
-/// The age cap in steps: `ratio1` of PA through `age1`, `ratio2` of PA before `age2`, PA itself from `age2` on. Only the
-/// exact age `age1` (and younger) takes `ratio1`; a tenth more takes `ratio2`.
+/// The age cap in steps: 70% of PA through `age70`, 80% through `age80`, 90% through `age90`, PA itself from there on.
+/// Each age is the last one at its share, and a tenth more takes the next step.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CapRule {
-    pub age1: u16,
-    pub ratio1: f64,
-    pub age2: u16,
-    pub ratio2: f64,
+    /// The last age (and younger) at 70% of PA.
+    pub age70: u16,
+    /// The last age at 80% of PA.
+    pub age80: u16,
+    /// The last age at 90% of PA.
+    pub age90: u16,
 }
 
 impl Default for CapRule {
     fn default() -> Self {
-        Self { age1: 18, ratio1: 0.6, age2: 21, ratio2: 0.9 }
+        Self { age70: 18, age80: 20, age90: 22 }
     }
 }
 
@@ -39,6 +41,8 @@ pub struct GrowthSettings {
     /// How many years of growth ACA shows now.
     pub aca_growth_years: f32,
     pub cap: CapRule,
+    /// The age the sell rules divide at. `None` uses [`GrowthSettings::max_age`].
+    pub sell_age: Option<u16>,
     /// The squad window's formation, one `POSITION COUNT` pair per position; a count of 0 leaves it unused.
     pub formation: String,
 }
@@ -51,25 +55,26 @@ impl Default for GrowthSettings {
             apa_shortfall_years: 2.0,
             aca_growth_years: 0.5,
             cap: CapRule::default(),
+            sell_age: None,
             formation: DEFAULT_FORMATION.to_owned(),
         }
     }
 }
 
 impl GrowthSettings {
+    /// The age the weak-player sell rule divides at: `sell_age` when set, else the old `max_age - apa_shortfall_years`.
+    pub fn sell_age(&self) -> f32 {
+        self.sell_age.map_or_else(|| f32::from(self.max_age) - self.apa_shortfall_years, f32::from)
+    }
+
     /// The settings the tool accepts: a positive gain, a sane age cap, and positive growth spans.
     pub fn validate(&self) -> Result<(), String> {
         if self.monthly_gain == 0 {
             return Err("monthly_gain must be a positive integer".to_owned());
         }
         let cap = &self.cap;
-        if cap.age2 <= cap.age1 {
-            return Err("cap must have age1 < age2".to_owned());
-        }
-        for (name, ratio) in [("cap.ratio1", cap.ratio1), ("cap.ratio2", cap.ratio2)] {
-            if !ratio.is_finite() || !(ratio > 0.0 && ratio <= 1.0) {
-                return Err(format!("{name} must be in (0, 1]"));
-            }
+        if !(cap.age70 < cap.age80 && cap.age80 < cap.age90) {
+            return Err("cap must have age70 < age80 < age90".to_owned());
         }
         for (name, years) in
             [("apa_shortfall_years", self.apa_shortfall_years), ("aca_growth_years", self.aca_growth_years)]
@@ -87,12 +92,14 @@ pub fn month_key(year: u16, month: u8) -> i32 {
     i32::from(year) * 12 + i32::from(month)
 }
 
-/// The CA ceiling for this age: `ratio1` of PA through `age1`, `ratio2` until `age2`, PA itself from `age2` on.
+/// The CA ceiling for this age: 70% of PA through `age70`, 80% until `age80`, 90% until `age90`, PA itself from there on.
 pub fn growth_cap(age: f64, pa: i16, cap: &CapRule) -> i32 {
-    let ratio = if age <= f64::from(cap.age1) {
-        cap.ratio1
-    } else if age < f64::from(cap.age2) {
-        cap.ratio2
+    let ratio = if age <= f64::from(cap.age70) {
+        0.7
+    } else if age <= f64::from(cap.age80) {
+        0.8
+    } else if age <= f64::from(cap.age90) {
+        0.9
     } else {
         1.0
     };
@@ -178,7 +185,8 @@ mod tests {
             max_age: 23,
             apa_shortfall_years: 2.0,
             aca_growth_years: 0.5,
-            cap: CapRule { age1: 18, ratio1: 0.6, age2: 21, ratio2: 0.9 },
+            cap: CapRule { age70: 18, age80: 20, age90: 22 },
+            sell_age: None,
             formation: DEFAULT_FORMATION.to_owned(),
         }
     }
@@ -186,28 +194,29 @@ mod tests {
     #[test]
     fn cap_steps_by_age() {
         let cap = settings().cap;
-        assert_eq!(growth_cap(17.0, 200, &cap), 120); // 200 × 0.6
-        assert_eq!(growth_cap(18.0, 200, &cap), 120);
-        assert_eq!(growth_cap(18.1, 200, &cap), 180); // 200 × 0.9, no interpolation
-        assert_eq!(growth_cap(18.9, 200, &cap), 180);
-        assert_eq!(growth_cap(20.9, 200, &cap), 180);
-        assert_eq!(growth_cap(21.0, 200, &cap), 200); // ratio2 is not the ceiling from age2 on
+        assert_eq!(growth_cap(17.0, 200, &cap), 140); // 200 × 0.7
+        assert_eq!(growth_cap(18.0, 200, &cap), 140);
+        assert_eq!(growth_cap(18.1, 200, &cap), 160); // 200 × 0.8, no interpolation
+        assert_eq!(growth_cap(20.0, 200, &cap), 160);
+        assert_eq!(growth_cap(20.1, 200, &cap), 180); // 200 × 0.9
+        assert_eq!(growth_cap(22.0, 200, &cap), 180);
+        assert_eq!(growth_cap(22.1, 200, &cap), 200); // PA itself from there on
         assert_eq!(growth_cap(30.0, 150, &cap), 150);
     }
 
     #[test]
     fn cap_rounds_half_up() {
         // 0.5 CA is not a real value, but the rounding rule is: up, not to even.
-        let cap = CapRule { age1: 0, ratio1: 0.5, age2: 1, ratio2: 0.5 };
-        assert_eq!(growth_cap(0.0, 1, &cap), 1);
+        let cap = CapRule { age70: 0, age80: 1, age90: 2 };
+        assert_eq!(growth_cap(0.0, 5, &cap), 4); // 3.5 rounds up
     }
 
     #[test]
     fn only_players_who_can_grow_do() {
         let settings = settings();
         assert_eq!(growth_target(80, 150, 18.0, &settings), Some(82));
-        assert_eq!(growth_target(100, 150, 18.0, &settings), None); // the cap at 18 is 90, below CA 100
-        assert_eq!(growth_target(140, 150, 22.9, &settings), Some(142)); // cap is PA from 21
+        assert_eq!(growth_target(106, 150, 18.0, &settings), None); // the cap at 18 is 105, below CA 106
+        assert_eq!(growth_target(140, 150, 22.9, &settings), Some(142)); // cap is PA from 22.1
         assert_eq!(growth_target(150, 150, 20.0, &settings), None); // at PA
         assert_eq!(growth_target(100, -8, 18.0, &settings), None); // PA is a range
         assert_eq!(growth_target(100, 150, 23.0, &settings), None); // max_age
@@ -223,10 +232,10 @@ mod tests {
         bad.monthly_gain = 0;
         assert!(bad.validate().is_err());
         let mut bad = settings();
-        bad.cap.age2 = bad.cap.age1;
+        bad.cap.age80 = bad.cap.age70;
         assert!(bad.validate().is_err());
         let mut bad = settings();
-        bad.cap.ratio1 = 0.0;
+        bad.cap.age90 = bad.cap.age70;
         assert!(bad.validate().is_err());
         let mut bad = settings();
         bad.apa_shortfall_years = 0.0;
@@ -248,7 +257,26 @@ mod tests {
         assert_eq!(parsed.cap, CapRule::default());
         assert_eq!(parsed.apa_shortfall_years, 2.0);
         assert_eq!(parsed.aca_growth_years, 0.5);
+        assert_eq!(parsed.sell_age, None);
         assert_eq!(parsed.formation, DEFAULT_FORMATION);
+    }
+
+    #[test]
+    fn the_sell_age_is_its_own_setting() {
+        let mut settings = settings();
+        settings.sell_age = Some(26);
+        let text = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<GrowthSettings>(&text).unwrap(), settings);
+        assert_eq!(serde_json::from_str::<GrowthSettings>(r#"{"sell_age": 25}"#).unwrap().sell_age, Some(25));
+        assert_eq!(settings.sell_age(), 26.0);
+        assert_eq!(GrowthSettings::default().sell_age(), 21.0); // the old max_age - apa_shortfall_years
+    }
+
+    #[test]
+    fn a_cap_from_the_old_settings_takes_the_new_defaults() {
+        let old = r#"{"cap": {"age1": 18, "ratio1": 0.7, "age2": 20, "ratio2": 0.8}}"#;
+        let parsed: GrowthSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.cap, CapRule { age70: 18, age80: 20, age90: 22 });
     }
 
     #[test]

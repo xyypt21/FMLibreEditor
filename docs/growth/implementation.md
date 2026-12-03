@@ -52,6 +52,7 @@ serde_json     设置文件读写
 ```text
 apa_shortfall_years   默认 2.0，APA 最多预测多少年
 aca_growth_years      默认 0.5，ACA 现在展示多少年
+sell_age              薄弱球员的出售年龄；为空时使用 max_age - apa_shortfall_years
 formation             默认阵型文本；可写 0，合计 11，全部 15 个位置都会显示
 ```
 
