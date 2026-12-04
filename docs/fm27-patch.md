@@ -6,7 +6,7 @@
 
 ## 基线与提交
 
-- 基线：上游 `eb17f8f06007a570e550401358f6fa331bfb7610`（FM27 原先锁定的提交）。
+- 基线：上游 `35a2c4c469e745fb2683032b7433fffc8e3e1d83`（rebase 时 `upstream/main` 的提交）。
 - 分支：`develop`。
 
 补丁最终没有新增模块：所有读取都落在现有的 `clubs`、`players`、`squad`、`transfer` 模块里。
